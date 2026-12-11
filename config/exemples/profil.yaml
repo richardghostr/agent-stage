@@ -1,0 +1,142 @@
+# ============================================================================
+#  PROFIL CANDIDAT — exemple fictif à remplacer par TES informations
+# ============================================================================
+#  Ce fichier est la seule source de vérité de l'agent : le CV, la lettre et les
+#  formulaires ne contiendront rien qui n'y figure pas.
+#
+#  Règles :
+#   - null = « je ne sais pas / pas encore » : l'agent te le demandera au lieu d'inventer ;
+#   - **texte** = gras sur le CV ;
+#   - garde l'indentation (2 espaces) : c'est du YAML ;
+#   - une ligne qui contient « : » (deux-points suivi d'un espace) se met entre apostrophes.
+#  Guide détaillé : docs/PROFIL.md
+# ============================================================================
+
+identite:
+  prenom: Camille
+  nom: Martin
+  statut: Étudiante en master 1      # phrase d'ouverture de la lettre : « Étudiante en master 1 (…) »
+  email: camille.martin@example.com
+  telephone: 06 00 00 00 00
+  ville: Lyon
+  linkedin: https://www.linkedin.com/in/exemple/
+  github: https://github.com/exemple
+  portfolio: null                      # adresse de ton portfolio, si tu en as un
+
+recherche:
+  type: stage                          # stage, alternance… (apparaît sur le CV et dans la lettre)
+  intitule_par_defaut: Data Analyst    # intitulé du CV quand l'offre n'en suggère pas un autre
+  disponibilite: '2027-03'             # AAAA-MM
+  disponibilite_texte: mars 2027
+  duree_texte: 6 mois                  # vide = déduit de tes critères
+  mobilite: Lyon (mobilité possible)
+
+formation:
+  - ecole: Université Exemple Lyon
+    ecole_courte: Université Exemple
+    nom_cv: Université Exemple Lyon – Faculté des sciences
+    lieu: Lyon
+    periode_cv: 2025 – Présent
+    niveau_actuel: Master 1
+    annee_etudes_post_bac: 4
+    majeure: Statistique et science des données
+    diplome: Master 1 **Statistique et science des données**
+    cours: [Machine learning, Statistique, Bases de données, Visualisation]
+    diplome_prevu: '2027'
+  - ecole: Université Exemple Lyon
+    nom_cv: Université Exemple Lyon
+    lieu: Lyon
+    periode_cv: 2022 – 2025
+    diplome: Licence **Mathématiques et informatique**
+
+experiences:
+  - poste: Stagiaire Data Analyst
+    entreprise: Exemple Conseil
+    lieu: Lyon
+    debut: '2025-05'
+    fin: '2025-08'
+    type: stage
+    technologies: [SQL, Python]
+    # Ce que tu as réellement fait, avec tes vrais chiffres. Une ligne = une puce du CV.
+    puces_cv:
+      - Nettoyage et analyse des données de ventes de **3 magasins** avec **SQL** et **Python**
+      - Création de **2 tableaux de bord** Power BI utilisés par l'équipe commerciale
+      - Automatisation d'un rapport hebdomadaire, auparavant préparé à la main
+
+projets:
+  - id: prevision-demande
+    titre: Prévision de la demande d'un réseau de vélos
+    titre_cv: Prévision de la demande de vélos en libre-service (projet de master)
+    categorie: Machine learning
+    contexte: Projet de master, en binôme
+    travail_en_equipe: true
+    contribution_personnelle: J'ai construit les variables météo et entraîné les modèles de boosting.
+    resume: Modèle qui prévoit le nombre de locations par heure à partir de l'historique et de la météo.
+    resultat: Le modèle XGBoost réduit l'erreur de 18 % par rapport à la moyenne historique.
+    chiffre_cle: '18 % : d''erreur en moins par rapport à la référence'
+    technologies: [Python, pandas, scikit-learn, XGBoost, Matplotlib]
+    puces_cv:
+      - Prévision horaire des locations à partir de l'historique et de la **météo** (projet en binôme)
+      - 'Modèle **XGBoost** : erreur réduite de **18 %** par rapport à la moyenne historique'
+    depot: https://github.com/exemple/prevision-velos
+  - id: api-recommandation
+    titre: API de recommandation de films
+    categorie: Développement
+    contexte: Projet personnel
+    travail_en_equipe: false
+    resume: API qui recommande des films à partir des notes des utilisateurs, déployée dans un conteneur.
+    technologies: [Python, FastAPI, Docker, PostgreSQL]
+    depot: https://github.com/exemple/reco-films
+  - id: tableau-de-bord-qualite-air
+    titre: Tableau de bord de la qualité de l'air
+    categorie: Analyse de données
+    contexte: Projet de licence
+    travail_en_equipe: false
+    resume: Tableau de bord interactif des mesures de pollution de la métropole, mis à jour chaque jour.
+    technologies: [Python, pandas, Streamlit, Plotly]
+
+certifications:
+  - organisme: Exemple Academy
+    titre: Machine Learning with scikit-learn
+    date: '2026-01'
+    lien: null
+
+langues:
+  - langue: Français
+    niveau: langue maternelle
+  - langue: Anglais
+    niveau: B2
+
+# Compétences affichées sur le CV, par ligne. Une compétence absente de tes projets
+# et de tes expériences compte comme « déclaré (CV) » dans le score.
+competences_cv:
+  Langages: [Python, SQL, R]
+  Data & ML: [pandas, scikit-learn, XGBoost, Matplotlib]
+  BI & Reporting: [Power BI, Excel]
+  Outils: [Git, Docker, FastAPI, Streamlit]
+
+soft_skills: [Rigueur, Curiosité, Esprit d'équipe]
+centres_interet: [Escalade, Photographie]
+
+cv:
+  profil: >-
+    Étudiante en master 1 de statistique et science des données, je transforme des données en analyses
+    et en outils utiles. Lors d'un premier stage, j'ai automatisé un rapport et créé des tableaux de bord
+    pour une équipe commerciale.
+  email_cv: null              # adresse différente à afficher sur le CV (ex. école), sinon null
+  langues_cv: null            # ligne « Langues » du CV ; null = construite depuis « langues »
+  certifications_cv: null     # lignes « Certifications » du CV ; null = construites automatiquement
+
+# Niveaux que tu fixes toi-même : maîtrisé, utilisé, notions, à développer.
+niveaux_declares: {}
+
+motivation:
+  message_personnel: J'apprends vite et je veux travailler sur des données qui servent à décider.
+  remarque: Sert de ton à la lettre, jamais recopié tel quel.
+
+# Réponses fréquentes des formulaires. null = l'agent te demandera.
+reponses_formulaires:
+  autorise_a_travailler_en_france: null
+  convention_de_stage_possible: null
+  gratification_souhaitee: null
+  comment_avez_vous_connu_l_offre: null

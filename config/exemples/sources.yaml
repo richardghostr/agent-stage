@@ -1,0 +1,43 @@
+# Sources d'offres. Modifiables depuis la page « Sources » de l'application.
+#
+# 1. Pages carrières d'entreprises sur un ATS à API publique (Greenhouse, Lever, Ashby,
+#    SmartRecruiters, Workable). Ajoute une entreprise en collant l'adresse de sa page
+#    carrière dans l'application : la plateforme et l'identifiant sont détectés.
+#    Les entreprises ci-dessous sont des exemples (offres data à Paris) : remplace-les par les tiennes.
+#    Le bouton « Tester » de l'application confirme qu'une page répond.
+pages_carrieres:
+  - {plateforme: ashby, id: mistral.ai, entreprise: Mistral AI}
+  - {plateforme: lever, id: theodo, entreprise: Theodo}
+  - {plateforme: greenhouse, id: artefactjobs, entreprise: Artefact}
+  - {plateforme: greenhouse, id: mirakl, entreprise: Mirakl}
+  - {plateforme: workable, id: sezane-3, entreprise: Sézane}
+
+# 2. Adzuna : API officielle gratuite (clé sur developer.adzuna.com, à mettre dans .env).
+adzuna:
+  active: false
+  ou: Ile-de-France        # ta région ou ta ville (ex. Lyon)
+  pages: 2
+  jours_max: 30
+  requetes:
+    - stage data scientist
+    - stage data analyst
+    - stage data engineer
+    - stage machine learning
+    - stage intelligence artificielle
+    - internship data science
+
+# 3. France Travail : API officielle (application à créer sur francetravail.io).
+france_travail:
+  active: false
+  jours_max: 31
+  mots_cles: [stage data, stage machine learning, stage intelligence artificielle]
+  departements: ['75', '92', '93', '94', '91', '78', '95', '77']   # numéros de tes départements
+
+# 4. Alertes e-mail : LinkedIn, Welcome to the Jungle, Indeed, JobTeaser.
+#    Crée tes alertes sur chaque site (envoi vers ton Gmail), puis active cette source.
+alertes_email:
+  active: false
+  serveur: imap.gmail.com
+  dossier: INBOX
+  jours: 3
+  plateformes: [linkedin, wttj, indeed, jobteaser]

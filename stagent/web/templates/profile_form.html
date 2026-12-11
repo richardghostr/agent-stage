@@ -88,7 +88,8 @@
 </section>
 
 <section class="panel import" id="import">
-  <header class="panel__head"><h2>Gagne du temps : importe ton CV</h2><span class="muted small">Facultatif · PDF, Word ou texte</span></header>
+  <header class="panel__head"><h2>Le plus rapide : dépose ton CV</h2><span class="muted small">PDF, Word ou texte</span></header>
+  <p class="import__how">L'agent remplit le formulaire pour toi. Tu vérifies, puis tu cliques sur <b>Enregistrer mon profil</b>, à n'importe quelle étape. Seuls ton nom et ton e-mail sont obligatoires.</p>
   <form method="post" action="/bienvenue/importer" enctype="multipart/form-data" class="import__form">
     <label class="drop"><span class="drop__icon" aria-hidden="true">⇪</span><span><b>Ton CV</b><br><span class="muted small">pour pré-remplir le formulaire</span></span>
       <input type="file" name="cv" accept=".pdf,.docx,.txt,.md"></label>
@@ -100,17 +101,37 @@
     Tout s'affiche ci-dessous pour que tu vérifies avant d'enregistrer.</p>
 </section>
 {% else %}
-<div class="titlebar">
-  <h1 class="h1">Mon profil</h1>
-  <details class="importbox">
-    <summary class="btn">Importer un CV ou une lettre</summary>
-    <form method="post" action="/profil/importer" enctype="multipart/form-data" class="stack">
-      <label>Fichier (PDF, Word ou texte) <input type="file" name="fichier" accept=".pdf,.docx,.txt,.md" required></label>
-      <label>C'est… <select name="kind"><option value="cv">mon CV (complète les champs vides)</option><option value="lettre">ma lettre de motivation de base</option></select></label>
-      <button class="btn btn--primary" type="submit" data-busy="Lecture en cours…">Importer</button>
-    </form>
-  </details>
-</div>
+<div class="titlebar"><h1 class="h1">Mon profil</h1></div>
+
+{% set cv_file = (p.documents.cv_original.replace("\\", "/").split("/")[-1]) if p.documents and p.documents.cv_original else "" %}
+{% set nb_mots = (p.lettre_base or "").split()|length %}
+<section class="docs" id="documents" aria-labelledby="docs-title">
+  <div class="docs__intro">
+    <h2 id="docs-title">Mes documents</h2>
+    <p class="muted">Le plus simple pour tenir ton profil à jour : dépose ton CV et ta lettre. L'agent en tire tes informations et enregistre tout de suite. Les rubriques plus bas servent seulement à corriger ou compléter.</p>
+  </div>
+  <form method="post" action="/profil/importer" enctype="multipart/form-data" class="doc">
+    <div class="doc__head"><span class="doc__icon" aria-hidden="true">⇪</span>
+      <div><h3>Mon CV</h3><p class="small {{ 'ok-text' if cv_file else 'muted' }}">{{ ("Importé : " ~ cv_file) if cv_file else "Aucun CV importé" }}</p></div></div>
+    <label class="drop drop--compact"><span><b>{{ "Remplacer mon CV" if cv_file else "Choisir mon CV" }}</b><br><span class="muted small">PDF, Word ou texte · 8 Mo max</span></span>
+      <input type="file" name="cv" accept=".pdf,.docx,.txt,.md"></label>
+    <fieldset class="doc__opts">
+      <legend class="small muted">Que faire des infos du CV ?</legend>
+      <label class="f--check"><input type="radio" name="mode" value="completer" checked> Compléter seulement ce qui est vide</label>
+      <label class="f--check"><input type="radio" name="mode" value="remplacer"> Remplacer formation, expériences, projets et compétences</label>
+      <label class="f--check"><input type="checkbox" name="utiliser_original" {% if p.cv and p.cv.utiliser_original %}checked{% endif %}> <span>Envoyer ce CV tel quel aux recruteurs <span class="muted small">(sinon l'agent adapte un CV à chaque offre)</span></span></label>
+    </fieldset>
+    <button class="btn btn--primary" type="submit" data-busy="Lecture du CV…">Importer mon CV</button>
+  </form>
+  <form method="post" action="/profil/importer" enctype="multipart/form-data" class="doc">
+    <div class="doc__head"><span class="doc__icon" aria-hidden="true">✉</span>
+      <div><h3>Ma lettre de motivation</h3><p class="small {{ 'ok-text' if nb_mots else 'muted' }}">{{ ("Lettre de base enregistrée (" ~ nb_mots ~ " mots)") if nb_mots else "Aucune lettre de base" }}</p></div></div>
+    <label class="drop drop--compact"><span><b>{{ "Remplacer ma lettre" if nb_mots else "Choisir ma lettre" }}</b><br><span class="muted small">PDF, Word ou texte</span></span>
+      <input type="file" name="lettre" accept=".pdf,.docx,.txt,.md"></label>
+    <p class="small muted">Elle sert de modèle pour chaque candidature. Écris <code>[Entreprise]</code> et <code>[Poste]</code> là où ils doivent changer : l'agent les remplace. Tu peux la retoucher dans la rubrique « CV et lettre ».</p>
+    <button class="btn btn--primary" type="submit" data-busy="Lecture de la lettre…">Importer ma lettre</button>
+  </form>
+</section>
 {% endif %}
 
 {% if notice %}<div class="flash flash--info" role="status">{{ notice|safe }}</div>{% endif %}
@@ -245,7 +266,7 @@
     <button type="button" class="btn" data-prev hidden>Précédent</button>
     <span class="pform__progress" data-progress></span>
     <button type="button" class="btn btn--primary" data-next hidden>Suivant</button>
-    <button type="submit" class="btn btn--primary" data-submit>{{ "Terminer et découvrir mes offres" if onboarding else "Enregistrer mon profil" }}</button>
+    <button type="submit" class="btn {{ 'btn--primary' if not onboarding }}" data-submit>{{ "Enregistrer mon profil" }}</button>
   </div>
 </form>
 

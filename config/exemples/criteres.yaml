@@ -1,0 +1,54 @@
+# Critères de recherche. Modifiables aussi depuis la page « Critères » de l'application.
+# Contrat recherché : stage, alternance, ou les deux : [stage, alternance].
+# Pour une alternance, retire alternance/apprentissage des termes éliminatoires plus bas
+# et adapte les durées (souvent 12 à 24 mois).
+contrat: stage
+duree_min_mois: 4
+duree_max_mois: 6            # en France, un stage dure au plus 6 mois par an dans un même organisme
+debut_au_plus_tot: '2027-03-01'
+debut_au_plus_tard: '2027-06-30'
+
+# Zones acceptées. « Île-de-France » est reconnue avec toutes ses villes et codes postaux.
+# Pour une autre région, liste ses villes et, si tu veux, les débuts de ses codes postaux :
+#   - nom: Métropole de Lyon
+#     lieux: [Lyon, Villeurbanne, Vénissieux, Bron, Écully]
+#     codes_postaux: ['69']
+zones:
+  - nom: Métropole de Lyon
+    lieux: [Lyon, Villeurbanne, Vénissieux, Bron, Écully, Caluire, Vaulx-en-Velin, Saint-Priest]
+    codes_postaux: ['69']
+teletravail_complet_accepte: true
+langues_acceptees: [français, anglais]
+gratification_min_euros: null
+
+# Ton domaine. Par défaut : la data et l'IA. Pour du développement, par exemple :
+#   familles_cibles: [dev-ops, langage, cloud]
+#   langages_cibles: [JavaScript, TypeScript, Java, Python]
+#   mots_domaine: [developpeur, developer, software, web, fullstack, backend, frontend]
+# Familles disponibles : langage, data-science, ia, data-engineering, analyse-viz, dev-ops, cloud
+familles_cibles: [data-science, ia, data-engineering, analyse-viz]
+langages_cibles: [Python, SQL, R, Scala]
+mots_domaine: [data, donnees, ia, ai, ml, analytics, analyste, analyst, bi]
+
+# Un de ces intitulés dans le titre d'une offre = missions dans ta cible.
+intitules_cibles:
+  - data scientist
+  - data analyst
+  - data engineer
+  - analytics engineer
+  - machine learning
+  - ml engineer
+  - ai engineer
+  - ingénieur ia
+  - ingénieur data
+  - intelligence artificielle
+  - data science
+  - business intelligence
+
+# Un de ces termes dans le titre rend l'offre incompatible.
+termes_exclus_titre: [alternance, alternant, apprentissage, apprenti, cdi, cdd, freelance, v.i.e]
+
+preferences:
+  entreprises_prioritaires: []
+  entreprises_exclues: []
+  secteurs_prioritaires: []

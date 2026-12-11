@@ -92,7 +92,8 @@ document.querySelectorAll('[data-busy]').forEach((b) => {
       steps.forEach((s, k) => { s.hidden = k !== current; });
       prev.hidden = current === 0;
       nextBtn.hidden = current === steps.length - 1;
-      submit.hidden = current !== steps.length - 1;
+      submit.hidden = false;  // on peut enregistrer à toute étape
+      submit.classList.toggle('btn--primary', current === steps.length - 1);
       progress.textContent = `Étape ${current + 1} sur ${steps.length}`;
       form.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }

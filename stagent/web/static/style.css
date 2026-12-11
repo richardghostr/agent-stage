@@ -232,3 +232,23 @@ textarea { width: 100%; line-height: 1.5; }
   .pform__bar { grid-column: 1; }
   .grid-f, .import__form { grid-template-columns: 1fr; }
 }
+
+/* Rubrique « Mes documents » (onglet Profil) */
+.docs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0 0 28px; }
+.docs__intro { grid-column: 1 / -1; }
+.docs__intro h2 { margin: 0 0 4px; font-size: 1.25rem; }
+.docs__intro p { margin: 0; max-width: 72ch; }
+.doc { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--bench); }
+.doc__head { display: flex; gap: 12px; align-items: center; }
+.doc__head h3 { margin: 0; font-size: 1.05rem; }
+.doc__head p { margin: 2px 0 0; }
+.doc__icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: rgba(94,200,242,.12); color: var(--signal); font-size: 1.2rem; flex: none; }
+.doc__opts { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.doc__opts legend { margin-bottom: 6px; padding: 0; }
+.doc__opts label { display: flex; align-items: center; gap: 10px; font-size: .92rem; }
+.doc__opts input { width: 16px; height: 16px; margin: 0; flex: none; }
+.doc .btn { align-self: flex-start; margin-top: auto; }
+.drop--compact { padding: 14px 16px; }
+.ok-text { color: var(--ok); }
+.import__how { margin: 0 0 14px; }
+@media (max-width: 860px) { .docs { grid-template-columns: 1fr; } }

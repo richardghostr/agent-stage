@@ -175,3 +175,22 @@ def test_minimal_profile_can_be_saved(workspace):
         assert c.get("/").status_code == 200
         assert c.get("/profil").status_code == 200
         assert c.get("/offres").status_code == 200
+
+
+def test_profile_documents_import_saves_directly(workspace):
+    data = prof.load()
+    data["identite"]["email"] = "camille@exemple.test"
+    config.write_yaml(config.PROFILE_FILE, data)
+    with client() as c:
+        r = c.get("/profil")
+        assert "Mes documents" in r.text and "Importer mon CV" in r.text
+        r = c.post("/profil/importer", files={"lettre": ("lettre.txt", LETTER.encode(), "text/plain")})
+        assert r.status_code == 200 and "Profil mis à jour" in r.text
+        assert "[Entreprise]" in prof.load()["lettre_base"]
+        r = c.post("/profil/importer", data={"mode": "remplacer", "utiliser_original": "on"},
+                   files={"cv": ("cv.docx", _docx_bytes(CV_TEXT), "application/octet-stream")})
+        assert r.status_code == 200 and "Profil mis à jour" in r.text
+    after = prof.load()
+    assert after["identite"]["prenom"] == "Camille"          # rempli : on ne l'écrase pas
+    assert any("Django" in " ".join(e.get("puces_cv") or []) for e in after["experiences"])  # listes remplacées
+    assert list((config.DATA_DIR / "sauvegardes").glob("profil-*.yaml"))

@@ -142,7 +142,7 @@ async def import_files(base: dict, cv_upload, letter_upload, replace_lists: bool
             body = importer.parse_letter(importer.extract_text(letter_upload.filename, raw))
             draft = dict(draft)
             draft["lettre_base"] = body
-            notes.append("<b>Lettre lue</b> : elle est dans l’étape « CV et lettre ». Remplace le nom de l’entreprise par [Entreprise] et le poste par [Poste] pour qu’ils soient adaptés à chaque offre.")
+            notes.append("<b>Lettre lue</b> : elle servira de modèle pour tes candidatures. Si ce n’est pas déjà fait, remplace le nom de l’entreprise par [Entreprise] et le poste par [Poste] pour qu’ils soient adaptés à chaque offre.")
         except importer.ImportError_ as exc:
             errors.append(f"Lettre : {exc}")
     return draft, " ".join(notes), " ".join(errors)
@@ -454,12 +454,34 @@ def register(app: FastAPI) -> None:
 
     @app.post("/profil/importer", response_class=HTMLResponse)
     async def profile_import(request: Request):
+        """Rubrique « Mes documents » : on importe, et le profil est mis à jour aussitôt (copie de sauvegarde gardée)."""
         form = await request.form()
         data = prof.load()
-        upload = form.get("fichier")
-        kind = form.get("kind", "cv")
-        draft, notes, error = await import_files(data, upload if kind == "cv" else None, upload if kind == "lettre" else None, replace_lists=False)
-        return profile_form_page(request, draft, onboarding=False, notice=notes, error=error)
+        cv_up, letter_up = form.get("cv"), form.get("lettre")
+        if not any(getattr(u, "filename", "") for u in (cv_up, letter_up)):
+            if "utiliser_original" in form or form.get("action") == "options":
+                data.setdefault("cv", {})["utiliser_original"] = form.get("utiliser_original") == "on"
+                config.write_yaml(config.PROFILE_FILE, data, PROFILE_HEADER)
+                return back("/profil#documents", "Préférence enregistrée.")
+            return back("/profil#documents", "Choisis un fichier à importer.", "err")
+        draft, notes, error = await import_files(data, cv_up, letter_up, replace_lists=form.get("mode") == "remplacer")
+        if getattr(cv_up, "filename", ""):
+            draft.setdefault("cv", {})["utiliser_original"] = form.get("utiliser_original") == "on"
+        if error and not notes:
+            return profile_form_page(request, data, onboarding=False, error=error)
+        try:
+            prof.validate(draft)
+        except prof.ProfileError as exc:
+            return profile_form_page(request, draft, onboarding=False, notice=notes, error=f"Import lu mais non enregistré : {exc}")
+        config.write_yaml(config.PROFILE_FILE, draft, PROFILE_HEADER)
+        with db.session() as s:
+            db.log(s, "profil importé", ", ".join(u.filename for u in (cv_up, letter_up) if getattr(u, "filename", "")))
+            s.commit()
+        pipeline.score_all()
+        saved = notes.replace("Vérifie chaque étape, complète, puis enregistre.", "").strip()
+        msg = (f"{saved} <b>Profil mis à jour.</b> Jette un œil aux rubriques ci-dessous si tu veux corriger quelque chose "
+               "(l'ancienne version est gardée dans data/sauvegardes).")
+        return profile_form_page(request, prof.load(), onboarding=False, notice=msg, error=error)
 
     @app.post("/profil/formulaire", response_class=HTMLResponse)
     async def profile_form_save(request: Request):
