@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Apply – Data Scientist Intern</title></head>
+<body>
+<!-- Formulaire d'exemple inspiré de la structure des pages de candidature Lever (données fictives). -->
+<form id="f" action="#" onsubmit="return done(event)">
+  <h2>Submit your application</h2>
+  <div class="application-question"><label for="resume">Resume/CV <span>*</span></label><input type="file" id="resume" name="resume" required></div>
+  <div class="application-question"><label for="name">Full name *</label><input id="name" name="name" required></div>
+  <div class="application-question"><label for="email">Email *</label><input id="email" name="email" type="email" required></div>
+  <div class="application-question"><label for="phone">Phone</label><input id="phone" name="phone" type="tel"></div>
+  <div class="application-question"><label for="org">Current company</label><input id="org" name="org"></div>
+  <div class="application-question"><label for="li">LinkedIn URL</label><input id="li" name="urls[LinkedIn]"></div>
+  <div class="application-question"><label for="gh">GitHub URL</label><input id="gh" name="urls[GitHub]"></div>
+  <div class="application-question"><label for="start">Earliest start date *</label><input id="start" name="start" type="date" required></div>
+  <div class="application-question"><label for="how">How did you hear about us? *</label>
+    <select id="how" name="how" required><option>Select...</option><option>LinkedIn</option><option>Site carrière de l'entreprise</option><option>Other</option></select></div>
+  <fieldset><legend>Are you legally authorized to work in France? *</legend>
+    <label><input type="radio" name="auth" value="yes" required> Yes</label><label><input type="radio" name="auth" value="no"> No</label></fieldset>
+  <div class="application-question"><label for="why">Why do you want to join us? *</label><textarea id="why" name="why" required></textarea></div>
+  <div class="application-question"><label for="hobby">What is your favourite dataset? *</label><input id="hobby" name="hobby" required></div>
+  <div class="application-question"><label for="cl">Cover letter</label><input type="file" id="cl" name="cover"></div>
+  <fieldset><legend>Gender (optional)</legend><select name="gender"><option>Prefer not to say</option><option>Female</option><option>Male</option></select></fieldset>
+  <label><input type="checkbox" name="consent" required> I agree to the privacy policy *</label>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  window.submitted = 0;
+  function done(e) {
+    e.preventDefault();
+    window.submitted++;
+    const f = document.getElementById('resume').files[0];
+    document.body.innerHTML = '<h1>Thank you for applying!</h1><p>Application received for ' +
+      document.getElementById('name').value + ' with ' + (f ? f.name : 'no file') + '.</p>';
+    return false;
+  }
+  // Simule le clic de l'utilisateur quand l'adresse contient #utilisateur-envoie.
+  if (location.hash === '#utilisateur-envoie') {
+    const t = setInterval(() => { if (document.getElementById('name') && document.getElementById('name').value) {
+      clearInterval(t);
+      // L'utilisateur complète ce que l'agent a laissé (consentement, question inconnue), puis envoie.
+      setTimeout(() => {
+        document.querySelector('[name=consent]').checked = true;
+        const h = document.getElementById('hobby'); if (!h.value) h.value = 'réponse saisie par l\'utilisateur';
+        document.getElementById('f').requestSubmit();
+      }, 800); } }, 300);
+  }
+</script>
+</body></html>

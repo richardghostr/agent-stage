@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Critères · Agent de stage{% endblock %}
+{% block content %}
+<h1 class="h1">Critères de recherche</h1>
+<form method="post" action="/criteres" class="grid2">
+  <section class="panel stack">
+    <header class="panel__head"><h2>Stage recherché</h2></header>
+    <div class="row">
+      <label>Durée minimale (mois) <input type="number" name="duree_min_mois" min="1" max="12" value="{{ c.duree_min_mois }}"></label>
+      <label>Durée maximale (mois) <input type="number" name="duree_max_mois" min="1" max="12" value="{{ c.duree_max_mois }}"></label>
+    </div>
+    <div class="row">
+      <label>Début au plus tôt <input type="date" name="debut_au_plus_tot" value="{{ c.debut_au_plus_tot }}"></label>
+      <label>Début au plus tard <input type="date" name="debut_au_plus_tard" value="{{ c.debut_au_plus_tard }}"></label>
+    </div>
+    <label>Gratification minimale (€/mois, vide = aucune) <input type="number" name="gratification_min_euros" min="0" value="{{ c.gratification_min_euros or '' }}"></label>
+    <p class="muted small">Zone{{ "s" if zones|length > 1 }} : {{ zones|join(", ") }}. Les offres hors zone sont incompatibles, sauf télétravail complet si tu l'acceptes.
+      Les zones se règlent dans <code>config/criteres.yaml</code>.</p>
+    <label class="check"><input type="checkbox" name="teletravail_complet_accepte" {% if c.teletravail_complet_accepte %}checked{% endif %}> Accepter le télétravail complet hors de ma zone</label>
+    <label>Intitulés ciblés (un par ligne) <textarea name="intitules_cibles" rows="9">{{ (c.intitules_cibles or [])|join("\n") }}</textarea></label>
+    <label>Termes éliminatoires dans le titre (un par ligne) <textarea name="termes_exclus_titre" rows="5">{{ (c.termes_exclus_titre or [])|join("\n") }}</textarea></label>
+  </section>
+  <section class="panel stack">
+    <header class="panel__head"><h2>Préférences</h2></header>
+    <label>Entreprises prioritaires (+5 points) <textarea name="entreprises_prioritaires" rows="4">{{ (c.preferences.entreprises_prioritaires or [])|join("\n") }}</textarea></label>
+    <label>Entreprises exclues <textarea name="entreprises_exclues" rows="4">{{ (c.preferences.entreprises_exclues or [])|join("\n") }}</textarea></label>
+    <h3 class="h3">Pondération du score</h3>
+    <ul class="plain small">{% for k, v in weights.items() %}<li>{{ {"missions":"Missions","technique":"Technique","niveau":"Niveau d'études","duree":"Durée","debut":"Date de début","lieu":"Lieu"}[k] }} : {{ v }} points</li>{% endfor %}</ul>
+    <h3 class="h3">Planification</h3>
+    {% set pl = app_cfg.planification %}
+    <label class="check"><input type="checkbox" name="plan_active" {% if pl.active %}checked{% endif %}> Recherches automatiques</label>
+    <div class="row">
+      <label>Toutes les (heures) <input type="number" name="frequence_heures" min="1" max="24" value="{{ pl.frequence_heures }}"></label>
+      <label>De (h) <input type="number" name="heure_debut" min="0" max="23" value="{{ pl.heure_debut }}"></label>
+      <label>À (h) <input type="number" name="heure_fin" min="0" max="23" value="{{ pl.heure_fin }}"></label>
+    </div>
+    <label>Résumé quotidien à <input type="time" name="resume_quotidien" value="{{ pl.resume_quotidien }}"></label>
+    <label class="check"><input type="checkbox" name="notif_email" {% if app_cfg.notifications.email %}checked{% endif %}> M'envoyer un e-mail pour les offres pertinentes</label>
+    <button class="btn btn--primary" type="submit">Enregistrer et renoter les offres</button>
+  </section>
+</form>
+{% endblock %}

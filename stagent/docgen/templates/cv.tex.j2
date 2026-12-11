@@ -1,0 +1,129 @@
+% CV << p.identite.prenom >> << p.identite.nom >> -- généré par l'agent de stage
+% OVERLEAF : Menu > Paramètres > Compilateur > XeLaTeX (obligatoire)
+\documentclass[10pt,a4paper]{article}
+\usepackage[top=0.85cm,bottom=0.75cm,left=1.27cm,right=1.27cm]{geometry}
+\usepackage{fontspec}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{tabularx}
+\usepackage[hidelinks]{hyperref}
+
+\IfFontExistsTF{Gelasio}{\setmainfont{Gelasio}}{%
+  \IfFontExistsTF{Georgia}{\setmainfont{Georgia}}{\setmainfont{TeX Gyre Pagella}}}
+\IfFontExistsTF{Caladea}{\newfontfamily\headfont{Caladea}[Ligatures=TeX]}{%
+  \IfFontExistsTF{Cambria}{\newfontfamily\headfont{Cambria}[Ligatures=TeX]}%
+  {\newfontfamily\headfont{TeX Gyre Pagella}[Ligatures=TeX]}}
+
+\linespread{0.985}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\pagestyle{empty}
+\frenchspacing
+\titleformat{\section}{\headfont\large\bfseries}{}{0pt}{}[\vspace{-2pt}\titlerule]
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\setlist[itemize]{label=---,leftmargin=0.69cm,labelindent=0pt,labelwidth=0.45cm,labelsep=0.24cm,align=left,itemsep=0pt,topsep=0pt,parsep=0pt,partopsep=0pt}
+\newcommand{\lr}[2]{#1\hfill #2\par}
+
+\begin{document}
+
+\begin{center}
+{\headfont\fontsize{15}{18}\selectfont\bfseries << p.identite.prenom|tex >> << p.identite.nom|tex >>}\\[1pt]
+{\headfont\Large\bfseries Recherche : << r.type|capitalize|tex >><% if d.target %> -- <% endif %>}{\large\bfseries << d.target|tex >>}\\
+<% if r.disponibilite_texte or r.duree_texte %>
+<% if r.disponibilite_texte %>\textbf{Disponibilité :} << r.disponibilite_texte|capitalize|tex >><% endif %><% if r.disponibilite_texte and r.duree_texte %> | <% endif %><% if r.duree_texte %>\textbf{Durée :} << r.duree_texte|tex >><% endif %>\\
+<% endif %>
+<% for kind, val in contact %><% if kind == "email" %>\href{mailto:<< val >>}{<< val|tex >>}<% else %><< val|tex >><% endif %><% if not loop.last %> | <% endif %><% endfor %>
+<% if links %>\\
+<% for label, url in links %>\textbf{\underline{\href{<< url >>}{<< label|tex >>}}}<% if not loop.last %> \textbf{|} <% endif %><% endfor %>
+<% endif %>
+
+\end{center}
+\vspace{-8pt}
+
+<% if cv.profil %>
+\section*{PROFIL}
+<< cv.profil|tex >>
+<% endif %>
+
+<% if d.lines_left %>
+\section*{COMPÉTENCES TECHNIQUES}
+\begin{tabularx}{\textwidth}{@{}X X@{}}
+<% for col in [d.lines_left, d.lines_right] %>
+\begin{minipage}[t]{\linewidth}\raggedright
+\begin{itemize}
+<% for line in col %>
+  \item \textbf{<< line.label|tex >> :} <% for it, strong in line.items %><% if strong %>\textbf{<< it|tex >>}<% else %><< it|tex >><% endif %><% if not loop.last %>, <% endif %><% endfor %>
+
+<% endfor %>
+\end{itemize}
+\end{minipage}
+<% if loop.first %>&<% endif %>
+
+<% endfor %>
+\end{tabularx}
+<% endif %>
+
+<% if exps %>
+\section*{EXPÉRIENCE PROFESSIONNELLE}
+<% for e in exps %>
+\lr{\textbf{<< e.entreprise|tex >>}}{\textbf{<< e.lieu|tex >>}}
+\lr{\textit{<< e.poste|tex >>}}{\textit{<< e.periode >>}}
+\begin{itemize}
+<% for b in e.puces %>
+  \item << b|tex >>
+
+<% endfor %>
+\end{itemize}
+<% endfor %>
+<% endif %>
+
+<% if d.projects %>
+\section*{PROJETS<% if p.identite.portfolio %> \hfill {\normalfont\small\underline{\href{<< p.identite.portfolio >>}{tous mes projets : << p.identite.portfolio|replace("https://", "")|trim("/")|tex >>}}}<% endif %>}
+<% for pr in d.projects %>
+\textbf{<< pr.title|tex >>}\par
+<% if pr.techs %>\textit{<< pr.techs|tex >>}<% endif %>
+
+\begin{itemize}
+<% for b in pr.bullets %>
+  \item << b|tex >>
+
+<% endfor %>
+\end{itemize}
+<% endfor %>
+<% endif %>
+
+\section*{FORMATION}
+<% for f in p.formation %>
+<% if not loop.first %>\vspace{4pt}
+<% endif %>
+\lr{\textbf{<< (f.nom_cv or f.ecole)|tex >>}<% if f.lieu %>, << f.lieu|tex >><% endif %>}{\textit{<< (f.periode_cv or f.periode or "")|tex >>}}
+<% if f.diplome %><< f.diplome|tex >>\par
+<% endif %>
+<% if f.cours %>\textit{Cours clés : << f.cours|join(", ")|tex >>}\par
+<% endif %>
+<% endfor %>
+
+<% if certs %>
+\section*{CERTIFICATIONS \& FORMATIONS}
+\begin{itemize}
+<% for c in certs %>
+  \item << c|tex >>
+
+<% endfor %>
+\end{itemize}
+<% endif %>
+
+<% if langues %>
+\section*{LANGUES}
+<< langues|tex >>
+<% endif %>
+
+<% if p.soft_skills or p.centres_interet %>
+\section*{<% if p.soft_skills and p.centres_interet %>SOFT SKILLS \& CENTRES D'INTÉRÊT<% elif p.soft_skills %>SOFT SKILLS<% else %>CENTRES D'INTÉRÊT<% endif %>}
+<% if p.soft_skills %>\textbf{Soft Skills :} << p.soft_skills|join(", ")|tex >>\par
+<% endif %>
+<% if p.centres_interet %>\textbf{Centres d'intérêt :} << p.centres_interet|join(", ")|tex >>
+<% endif %>
+<% endif %>
+
+\end{document}

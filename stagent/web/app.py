@@ -1,0 +1,655 @@
+"""Interface locale (FastAPI + Jinja). Écoute uniquement sur 127.0.0.1."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections import Counter
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlmodel import col, func, select
+
+from .. import config, db, llm, notify, pipeline, profile as prof, scheduler, sources
+from ..db import APPLIED, CATEGORIES, PREPARING, STATUSES, ActionLog, ApplicationRun, Document, Offer, SourceRun, StatusEvent
+from .. import profile_form as pf
+from ..apply import email_draft, filler, runner
+from ..docgen import package
+from ..scoring import WEIGHTS
+from ..skills import FAMILY_LABELS
+from ..sources import ats
+from ..sources.base import Http, SourceError
+
+HERE = Path(__file__).parent
+templates = Jinja2Templates(directory=HERE / "templates")
+templates.env.filters["fr_date"] = lambda d: d.strftime("%d/%m/%Y") if d else "–"
+templates.env.filters["fr_datetime"] = lambda d: d.strftime("%d/%m %H:%M") if d else "–"
+templates.env.globals["CATEGORIES"] = CATEGORIES
+templates.env.globals["STATUSES"] = STATUSES
+
+_collect_lock = threading.Lock()
+_collect_state: dict = {"running": False, "last": None}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    config.ensure_dirs()
+    config.install_defaults()
+    db.engine()
+    if app.state.with_scheduler:
+        scheduler.start()
+    yield
+    scheduler.stop()
+
+
+def create_app(with_scheduler: bool = True) -> FastAPI:
+    app = FastAPI(title="Agent de stage", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.with_scheduler = with_scheduler
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+    @app.middleware("http")
+    async def same_origin_only(request: Request, call_next):
+        """Bloque les requêtes POST venues d'un autre site (protection CSRF pour une appli locale)."""
+        if request.method == "POST" and not same_origin(request):
+            return Response("Requête refusée : elle ne vient pas de l'agent de stage.", status_code=403, media_type="text/plain; charset=utf-8")
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
+    register(app)
+    return app
+
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "testserver")
+
+
+def same_origin(request: Request) -> bool:
+    """Vrai si un POST vient des pages de l'agent lui-même (protection contre un site tiers)."""
+    site = request.headers.get("sec-fetch-site")
+    if site:  # navigateurs récents : en-tête fiable posé par le navigateur
+        return site in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    if origin and origin != "null":
+        return urlparse(origin).hostname in LOCAL_HOSTS
+    referer = request.headers.get("referer")
+    if referer:
+        return urlparse(referer).hostname in LOCAL_HOSTS
+    return True  # ni Origin ni Referer : client local sans navigateur (outil, test)
+
+
+PROFILE_HEADER = """# Profil candidat. Le plus simple est de le modifier depuis la page « Profil » de l'application.
+# Guide du format : docs/PROFIL.md
+"""
+
+
+def profile_form_page(request: Request, data: dict, onboarding: bool, notice: str = "", error: str = "") -> HTMLResponse:
+    from ..skills import FAMILY_LABELS as _FL
+
+    crit = config.read_yaml(config.CRITERIA_FILE)
+    families: dict[str, list] = {}
+    if not onboarding:
+        try:
+            ev = prof.evidence(data)
+        except Exception:  # noqa: BLE001 - brouillon incomplet
+            ev = {}
+        for e in sorted(ev.values(), key=lambda e: (-e.weight, -len(e.projects), e.skill)):
+            families.setdefault(_FL[e.family], []).append(e)
+    presets = json.dumps({k: d.get("intitules") for k, d in pf.DOMAINS.items()}, ensure_ascii=False).replace("</", "<\\/")
+    text = config.PROFILE_FILE.read_text(encoding="utf-8") if config.PROFILE_FILE.exists() else ""
+    return render(request, "profile_form.html", nav="profile", f=pf.to_form(data, crit), onboarding=onboarding, notice=notice,
+                  form_error=error, families=families, text=text, ia_ready=llm.Ollama().status()[0], domain_presets=presets)
+
+
+async def import_files(base: dict, cv_upload, letter_upload, replace_lists: bool) -> tuple[dict, str, str]:
+    """Lit les fichiers envoyés et prépare un brouillon de profil (non enregistré)."""
+    import html as _html
+
+    from .. import importer
+
+    draft, notes, errors = base, [], []
+    if cv_upload is not None and getattr(cv_upload, "filename", ""):
+        raw = await cv_upload.read()
+        try:
+            text = importer.extract_text(cv_upload.filename, raw)
+            by_ia = importer.llm_parse_cv(text)
+            parsed = by_ia or importer.parse_cv(text)
+            used_ia = by_ia is not None
+            draft = pf.merge_import(draft, parsed, replace_lists)
+            dest = config.DATA_DIR / "documents"
+            dest.mkdir(parents=True, exist_ok=True)
+            ext = Path(cv_upload.filename).suffix.lower()
+            saved = dest / f"cv_importe{ext}"
+            saved.write_bytes(raw)
+            if ext == ".pdf":
+                draft.setdefault("documents", {})["cv_original"] = str(saved)
+            found = [lab for lab, ok in (("coordonnées", parsed["identite"]), (f"{len(parsed['formation'])} formation(s)", parsed["formation"]),
+                     (f"{len(parsed['experiences'])} expérience(s)", parsed["experiences"]), (f"{len(parsed['projets'])} projet(s)", parsed["projets"]),
+                     ("compétences", parsed["competences_cv"]), ("langues", parsed["langues"])) if ok]
+            notes.append(f"<b>CV lu</b>{' avec l’IA locale' if used_ia else ''} : {_html.escape(', '.join(found) or 'peu d’éléments reconnus')}. "
+                         "Vérifie chaque étape, complète, puis enregistre.")
+        except importer.ImportError_ as exc:
+            errors.append(f"CV : {exc}")
+    if letter_upload is not None and getattr(letter_upload, "filename", ""):
+        raw = await letter_upload.read()
+        try:
+            body = importer.parse_letter(importer.extract_text(letter_upload.filename, raw))
+            draft = dict(draft)
+            draft["lettre_base"] = body
+            notes.append("<b>Lettre lue</b> : elle est dans l’étape « CV et lettre ». Remplace le nom de l’entreprise par [Entreprise] et le poste par [Poste] pour qu’ils soient adaptés à chaque offre.")
+        except importer.ImportError_ as exc:
+            errors.append(f"Lettre : {exc}")
+    return draft, " ".join(notes), " ".join(errors)
+
+
+def render(request: Request, name: str, **ctx) -> HTMLResponse:
+    ctx.setdefault("nav", name.split(".")[0])
+    ctx["collecting"] = _collect_state["running"]
+    return templates.TemplateResponse(request, name, ctx)
+
+
+def back(url: str, msg: str | None = None, kind: str = "ok") -> RedirectResponse:
+    if msg:
+        sep = "&" if "?" in url else "?"
+        from urllib.parse import quote
+        url = f"{url}{sep}{kind}={quote(msg)}"
+    return RedirectResponse(url, status_code=303)
+
+
+def stats() -> dict:
+    with db.session() as s:
+        rows = s.exec(select(Offer.category, Offer.status, Offer.expired)).all()
+    by_status = Counter(r[1] for r in rows)
+    by_cat = Counter(r[0] for r in rows if not r[2])
+    answered = by_status["Accusé de réception"] + by_status["Entretien"] + by_status["Refusée"]
+    return {
+        "detected": len(rows),
+        "relevant": by_cat["Très pertinente"] + by_cat["Pertinente"],
+        "prepared": sum(by_status[x] for x in PREPARING),
+        "sent": sum(by_status[x] for x in APPLIED),
+        "answers": answered,
+        "interviews": by_status["Entretien"],
+        "refused": by_status["Refusée"],
+        "waiting": by_status["Envoyée"] + by_status["Accusé de réception"],
+        "by_cat": by_cat,
+        "by_status": by_status,
+    }
+
+
+def _run_collect(only: str | None = None) -> None:
+    if not _collect_lock.acquire(blocking=False):
+        return
+    _collect_state["running"] = True
+    try:
+        reports = pipeline.collect(only)
+        _collect_state["last"] = reports
+        try:
+            if config.app_settings()["notifications"]["email"]:
+                notify.digest(only_new=True)
+        except notify.NotifyError:
+            pass
+    finally:
+        _collect_state["running"] = False
+        _collect_lock.release()
+
+
+def register(app: FastAPI) -> None:
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request):
+        try:
+            if pf.is_example_or_empty(prof.load()):
+                return RedirectResponse("/bienvenue", status_code=303)
+        except prof.ProfileError:
+            return RedirectResponse("/bienvenue", status_code=303)
+        with db.session() as s:
+            top = s.exec(
+                select(Offer).where(Offer.category.in_(["Très pertinente", "Pertinente"]), Offer.expired == False,  # noqa: E712
+                                    Offer.status.in_(["Nouvelle offre", "À analyser", "Sélectionnée"]))
+                .order_by(col(Offer.score).desc(), col(Offer.first_seen).desc()).limit(8)
+            ).all()
+            runs = s.exec(select(SourceRun).order_by(col(SourceRun.started_at).desc()).limit(8)).all()
+            todo = s.exec(select(Offer).where(Offer.status.in_(list(PREPARING))).order_by(col(Offer.updated_at).desc()).limit(6)).all()
+        reminders = pipeline.stale_applications(int(config.app_settings()["notifications"]["relance_apres_jours"]))
+        try:
+            missing = prof.missing_answers(prof.load())
+        except prof.ProfileError:
+            missing = []
+        return render(request, "home.html", stats=stats(), top=top, runs=runs, todo=todo, reminders=reminders,
+                      next_runs=scheduler.next_runs(), missing=missing, last=_collect_state["last"])
+
+    @app.post("/collecter")
+    def collect(source: str = Form("")):
+        if _collect_state["running"]:
+            return back("/", "Une recherche est déjà en cours.", "info")
+        threading.Thread(target=_run_collect, args=(source or None,), daemon=True).start()
+        return back("/", "Recherche lancée. Rafraîchis la page dans une minute.", "info")
+
+    @app.get("/etat")
+    def state():
+        return JSONResponse({"running": _collect_state["running"]})
+
+    # ---------- Offres ----------
+    @app.get("/offres", response_class=HTMLResponse)
+    def offers(request: Request, cat: str = "", statut: str = "", q: str = "", source: str = "", tri: str = "score", tout: int = 0):
+        with db.session() as s:
+            query = select(Offer)
+            if cat:
+                query = query.where(Offer.category == cat)
+            elif not tout:
+                query = query.where(Offer.category != "Incompatible")
+            if statut:
+                query = query.where(Offer.status == statut)
+            elif not tout:
+                query = query.where(Offer.expired == False)  # noqa: E712
+            if source:
+                query = query.where(col(Offer.sources).contains(source))
+            if q:
+                like = f"%{q}%"
+                query = query.where(col(Offer.title).ilike(like) | col(Offer.company).ilike(like) | col(Offer.location).ilike(like))
+            order = {"score": col(Offer.score).desc(), "date": col(Offer.first_seen).desc(), "maj": col(Offer.updated_at).desc()}.get(tri, col(Offer.score).desc())
+            rows = s.exec(query.order_by(order).limit(500)).all()
+            n_incompatible = s.exec(select(func.count()).select_from(Offer).where(Offer.category == "Incompatible")).one()
+            src = sorted({r for x in s.exec(select(Offer.sources)).all() for r in json.loads(x or "[]")})
+        return render(request, "offers.html", rows=rows, f={"cat": cat, "statut": statut, "q": q, "source": source, "tri": tri, "tout": tout},
+                      n_incompatible=n_incompatible, all_sources=src)
+
+    @app.get("/offres/nouvelle", response_class=HTMLResponse)
+    def new_offer_form(request: Request):
+        return render(request, "offer_new.html", nav="offers")
+
+    @app.post("/offres/nouvelle")
+    def new_offer(title: str = Form(...), company: str = Form(""), location: str = Form(""), url: str = Form(""), description: str = Form("")):
+        oid = pipeline.add_manual(title.strip(), company.strip() or None, location.strip() or None, url.strip() or None, description)
+        return back(f"/offres/{oid}", "Offre ajoutée et notée.")
+
+    @app.get("/offres/{oid}", response_class=HTMLResponse)
+    def offer_detail(request: Request, oid: int):
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404, "Offre introuvable")
+            history = s.exec(select(StatusEvent).where(StatusEvent.offer_id == oid).order_by(col(StatusEvent.at))).all()
+            same_company = []
+            if o.company:
+                same_company = s.exec(select(Offer).where(Offer.company == o.company, Offer.id != oid, Offer.status.in_(list(APPLIED)))).all()
+            docs = {d.kind: d for d in s.exec(select(Document).where(Document.offer_id == oid))}
+        details = json.loads(o.score_details or "{}")
+        extracted = json.loads(o.extracted or "{}")
+        doc_flags = {k: json.loads(d.flags or "[]") for k, d in docs.items()}
+        cv_info = json.loads(docs["cv"].content) if "cv" in docs else None
+        errors = sum(1 for fl in doc_flags.values() for f in fl if f["level"] == "erreur")
+        send = None
+        if docs and o.status in ("Prête à envoyer", "Envoyée"):
+            run = runner.last_run(oid)
+            tgt = filler.target(o.url, o.apply_url, o.source)
+            plan = json.loads(run.fields) if run else []
+            send = {
+                "target": tgt, "run": run, "plan": plan,
+                "missing": [f for f in plan if f["status"] == "manquant"],
+                "counts": Counter(f["status"] for f in plan),
+                "sheet": runner.manual_sheet(oid) if o.status == "Prête à envoyer" else None,
+                "email_to": email_draft.recruiter_email(o.description or ""),
+                "gmail": bool(config.secret("GMAIL_ADRESSE") and config.secret("GMAIL_MOT_DE_PASSE_APPLICATION")),
+                "live": bool(run and run.state in ("en cours", "à toi d'envoyer")),
+            }
+        return render(request, "offer.html", nav="offers", o=o, d=details, ex=extracted, history=history,
+                      sources=json.loads(o.sources or "[]"), same_company=same_company, already=o.status in APPLIED,
+                      docs=docs, doc_flags=doc_flags, cv_info=cv_info, doc_errors=errors, ia=llm.Ollama().status() if not docs else None,
+                      send=send)
+
+    @app.post("/offres/{oid}/formulaire/analyser")
+    def form_analyse(oid: int):
+        try:
+            run_id = runner.analyse(oid)
+        except runner.ApplyError as exc:
+            return back(f"/offres/{oid}#envoi", str(exc), "err")
+        with db.session() as s:
+            run = s.get(ApplicationRun, run_id)
+        kind = "err" if run.state in ("erreur", "bloquée") else "info"
+        return back(f"/offres/{oid}#envoi", f"Analyse : {run.state}. {run.message}", kind)
+
+    @app.post("/offres/{oid}/formulaire/remplir")
+    def form_fill(oid: int):
+        try:
+            runner.start_fill(oid)
+        except runner.ApplyError as exc:
+            return back(f"/offres/{oid}#envoi", str(exc), "err")
+        return back(f"/offres/{oid}#envoi", "Une fenêtre s'ouvre et se remplit. Vérifie, complète, puis clique toi-même sur le bouton d'envoi.", "info")
+
+    @app.get("/offres/{oid}/formulaire/etat")
+    def form_state(oid: int):
+        run = runner.last_run(oid)
+        return JSONResponse({"state": run.state if run else None, "id": run.id if run else None})
+
+    @app.post("/offres/{oid}/reponses")
+    async def form_answers(oid: int, request: Request):
+        form = await request.form()
+        pairs = [(str(form.get(f"q{i}", "")), str(form.get(f"a{i}", ""))) for i in range(50) if form.get(f"q{i}")]
+        n = runner.save_answers(pairs)
+        return back(f"/offres/{oid}#envoi", f"{n} réponse(s) enregistrée(s) : elles serviront aussi pour les prochains formulaires.")
+
+    @app.post("/offres/{oid}/brouillon")
+    def gmail_draft(oid: int, to: str = Form(...)):
+        try:
+            folder = email_draft.create(oid, to)
+        except email_draft.DraftError as exc:
+            return back(f"/offres/{oid}#envoi", str(exc), "err")
+        return back(f"/offres/{oid}#envoi", f"Brouillon créé dans « {folder} » avec le CV et la lettre. Relis-le et envoie-le depuis Gmail, puis passe le statut à « Envoyée ».")
+
+    @app.post("/offres/{oid}/preparer")
+    def offer_prepare(oid: int):
+        try:
+            res = package.prepare(oid)
+        except package.PrepError as exc:
+            return back(f"/offres/{oid}", str(exc), "err")
+        except Exception as exc:  # noqa: BLE001
+            return back(f"/offres/{oid}", f"Préparation impossible : {type(exc).__name__}: {exc}", "err")
+        n_err = sum(1 for f in res.flags if f["level"] == "erreur")
+        msg = f"Dossier préparé ({res.generator}). " + (f"{n_err} point(s) à corriger avant validation." if n_err else "Relis-le puis valide.")
+        return back(f"/offres/{oid}#candidature", msg, "info" if n_err else "ok")
+
+    @app.post("/offres/{oid}/valider")
+    def offer_validate(oid: int):
+        try:
+            package.validate(oid)
+        except package.PrepError as exc:
+            return back(f"/offres/{oid}#candidature", str(exc), "err")
+        return back(f"/offres/{oid}#candidature", "Dossier validé : statut « Prête à envoyer ». Envoie-le toi-même, puis passe le statut à « Envoyée ».")
+
+    @app.post("/documents/{doc_id}")
+    def document_save(doc_id: int, text: str = Form(...)):
+        try:
+            flags = package.update_text(doc_id, text)
+        except package.PrepError as exc:
+            return back("/offres", str(exc), "err")
+        with db.session() as s:
+            oid = s.get(Document, doc_id).offer_id
+        n_err = sum(1 for f in flags if f["level"] == "erreur")
+        return back(f"/offres/{oid}#candidature", "Texte enregistré et revérifié." + (f" {n_err} erreur(s) restante(s)." if n_err else ""), "info" if n_err else "ok")
+
+    @app.get("/documents/{doc_id}/{fmt}")
+    def document_file(doc_id: int, fmt: str):
+        with db.session() as s:
+            d = s.get(Document, doc_id)
+        path = None if not d else Path(d.pdf_path if fmt == "pdf" else d.tex_path if fmt == "tex" else "")
+        root = (config.DATA_DIR / "candidatures").resolve()
+        if not path or not path.exists() or root not in path.resolve().parents:
+            raise HTTPException(404, "Fichier introuvable")
+        return FileResponse(path, filename=path.name, media_type="application/pdf" if fmt == "pdf" else "application/x-tex")
+
+    @app.post("/offres/{oid}/statut")
+    def offer_status(oid: int, status: str = Form(...), note: str = Form("")):
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404)
+            if status == "Envoyée" and o.status in APPLIED:
+                return back(f"/offres/{oid}", "Une candidature a déjà été envoyée pour cette offre.", "err")
+            db.set_status(s, o, status, note)
+            db.log(s, "statut", f"offre {oid} : {status}")
+            s.commit()
+        return back(f"/offres/{oid}", f"Statut : {status}")
+
+    @app.post("/offres/{oid}/notes")
+    def offer_notes(oid: int, notes: str = Form("")):
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404)
+            o.notes = notes[:5000]
+            s.add(o)
+            s.commit()
+        return back(f"/offres/{oid}", "Notes enregistrées.")
+
+    @app.post("/offres/{oid}/description")
+    def offer_description(oid: int, description: str = Form(...)):
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404)
+            o.description = description.strip()
+            o.score_version = None
+            s.add(o)
+            db.log(s, "description ajoutée", f"offre {oid}")
+            s.commit()
+        pipeline.score_all()
+        return back(f"/offres/{oid}", "Description enregistrée, offre renotée.")
+
+    # ---------- Profil ----------
+    @app.get("/profil", response_class=HTMLResponse)
+    def profile_page(request: Request):
+        try:
+            data = prof.load()
+        except prof.ProfileError as exc:
+            return profile_form_page(request, pf.blank_profile(), onboarding=False, error=str(exc))
+        if pf.is_example_or_empty(data):
+            return RedirectResponse("/bienvenue", status_code=303)
+        return profile_form_page(request, data, onboarding=False)
+
+    @app.get("/bienvenue", response_class=HTMLResponse)
+    def welcome(request: Request):
+        try:
+            data = prof.load()
+        except prof.ProfileError:
+            data = None
+        start = pf.blank_profile() if pf.is_example_or_empty(data) else data
+        return profile_form_page(request, start, onboarding=True)
+
+    @app.post("/bienvenue/importer", response_class=HTMLResponse)
+    async def welcome_import(request: Request):
+        form = await request.form()
+        try:
+            data = prof.load()
+        except prof.ProfileError:
+            data = None
+        base = pf.blank_profile() if pf.is_example_or_empty(data) else data
+        draft, notes, error = await import_files(base, form.get("cv"), form.get("lettre"), replace_lists=pf.is_example_or_empty(data))
+        return profile_form_page(request, draft, onboarding=True, notice=notes, error=error)
+
+    @app.post("/profil/importer", response_class=HTMLResponse)
+    async def profile_import(request: Request):
+        form = await request.form()
+        data = prof.load()
+        upload = form.get("fichier")
+        kind = form.get("kind", "cv")
+        draft, notes, error = await import_files(data, upload if kind == "cv" else None, upload if kind == "lettre" else None, replace_lists=False)
+        return profile_form_page(request, draft, onboarding=False, notice=notes, error=error)
+
+    @app.post("/profil/formulaire", response_class=HTMLResponse)
+    async def profile_form_save(request: Request):
+        form = await request.form()
+        onboarding = form.get("mode") == "onboarding"
+        try:
+            current = prof.load()
+        except prof.ProfileError:
+            current = None
+        base = pf.blank_profile() if (current is None or (onboarding and pf.is_example_or_empty(current))) else current
+        data = pf.from_form(form, base)
+        try:
+            prof.validate(data)
+            if not (data["identite"].get("prenom") and data["identite"].get("nom") and data["identite"].get("email")):
+                raise prof.ProfileError("Prénom, nom et e-mail sont obligatoires.")
+        except prof.ProfileError as exc:
+            return profile_form_page(request, data, onboarding=onboarding, error=str(exc))
+        config.write_yaml(config.PROFILE_FILE, data, PROFILE_HEADER)
+        if onboarding:
+            crit = pf.criteria_from_form(form, config.read_yaml(config.CRITERIA_FILE))
+            config.write_yaml(config.CRITERIA_FILE, crit, config.header_of(config.CRITERIA_FILE))
+        with db.session() as s:
+            db.log(s, "profil créé" if onboarding else "profil modifié", "depuis le formulaire")
+            s.commit()
+        n = pipeline.score_all()
+        if onboarding:
+            return back("/", f"Bienvenue {data['identite']['prenom']} ! Ton profil est prêt. Lance une recherche pour découvrir tes offres.")
+        return back("/profil", f"Profil enregistré. {n} offre(s) renotée(s).")
+
+    @app.post("/profil")
+    def profile_save(text: str = Form(...)):
+        try:
+            prof.parse_text(text)
+        except prof.ProfileError as exc:
+            return back("/profil", str(exc), "err")
+        config.write_text_with_backup(config.PROFILE_FILE, text)
+        with db.session() as s:
+            db.log(s, "profil modifié")
+            s.commit()
+        n = pipeline.score_all()
+        return back("/profil", f"Profil enregistré. {n} offre(s) renotée(s).")
+
+    # ---------- Critères ----------
+    @app.get("/criteres", response_class=HTMLResponse)
+    def criteria_page(request: Request):
+        from ..extract import zone_specs
+        c = config.read_yaml(config.CRITERIA_FILE)
+        return render(request, "criteria.html", c=c, app_cfg=config.app_settings(), weights=WEIGHTS,
+                      zones=[z["nom"] for z in zone_specs(c.get("zones"))])
+
+    @app.post("/criteres")
+    async def criteria_save(request: Request):
+        form = await request.form()
+        c = config.read_yaml(config.CRITERIA_FILE)
+
+        def lines(name: str) -> list[str]:
+            return [x.strip() for x in str(form.get(name, "")).splitlines() if x.strip()]
+
+        try:
+            c["duree_min_mois"] = int(form["duree_min_mois"])
+            c["duree_max_mois"] = int(form["duree_max_mois"])
+            if c["duree_min_mois"] > c["duree_max_mois"]:
+                raise ValueError("la durée minimale dépasse la durée maximale")
+            c["debut_au_plus_tot"] = str(form["debut_au_plus_tot"])
+            c["debut_au_plus_tard"] = str(form["debut_au_plus_tard"])
+            if c["debut_au_plus_tot"] > c["debut_au_plus_tard"]:
+                raise ValueError("la fenêtre de début est inversée")
+            g = str(form.get("gratification_min_euros", "")).strip()
+            c["gratification_min_euros"] = int(g) if g else None
+        except (KeyError, ValueError) as exc:
+            return back("/criteres", f"Valeur invalide : {exc}", "err")
+        c["teletravail_complet_accepte"] = form.get("teletravail_complet_accepte") == "on"
+        c["intitules_cibles"] = lines("intitules_cibles")
+        c["termes_exclus_titre"] = lines("termes_exclus_titre")
+        prefs = c.setdefault("preferences", {})
+        prefs["entreprises_prioritaires"] = lines("entreprises_prioritaires")
+        prefs["entreprises_exclues"] = lines("entreprises_exclues")
+        config.write_yaml(config.CRITERIA_FILE, c, config.header_of(config.CRITERIA_FILE))
+
+        app_cfg = config.read_yaml(config.APP_FILE)
+        plan = app_cfg.setdefault("planification", {})
+        try:
+            plan["active"] = form.get("plan_active") == "on"
+            plan["frequence_heures"] = max(1, int(form.get("frequence_heures", 4)))
+            plan["heure_debut"] = int(form.get("heure_debut", 8))
+            plan["heure_fin"] = int(form.get("heure_fin", 20))
+            plan["resume_quotidien"] = str(form.get("resume_quotidien", "08:30"))
+        except ValueError:
+            return back("/criteres", "Planification invalide.", "err")
+        app_cfg.setdefault("notifications", {})["email"] = form.get("notif_email") == "on"
+        config.write_yaml(config.APP_FILE, app_cfg)
+        n = pipeline.score_all()
+        with db.session() as s:
+            db.log(s, "critères modifiés", f"{n} offre(s) renotée(s)")
+            s.commit()
+        return back("/criteres", f"Critères enregistrés, {n} offre(s) renotée(s). La planification s'applique au prochain démarrage.")
+
+    # ---------- Sources ----------
+    @app.get("/sources", response_class=HTMLResponse)
+    def sources_page(request: Request):
+        cfg = sources.configured()
+        with db.session() as s:
+            runs = s.exec(select(SourceRun).order_by(col(SourceRun.started_at).desc()).limit(40)).all()
+        last_by_ref: dict[str, SourceRun] = {}
+        for r in runs:
+            last_by_ref.setdefault(r.source, r)
+        secrets = {k: bool(config.secret(k)) for k in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "FT_CLIENT_ID", "FT_CLIENT_SECRET", "GMAIL_ADRESSE", "GMAIL_MOT_DE_PASSE_APPLICATION")}
+        return render(request, "sources.html", cfg=cfg, runs=runs, last=last_by_ref, secrets=secrets, ia=llm.Ollama().status(), ia_cfg=llm.settings())
+
+    @app.post("/sources/ajouter")
+    def sources_add(url: str = Form(...), company: str = Form("")):
+        found = ats.detect(url.strip())
+        if not found:
+            return back("/sources", "Plateforme non reconnue. Colle l'adresse d'une page carrière Greenhouse, Lever, Ashby, SmartRecruiters ou Workable.", "err")
+        platform, board = found
+        cfg = sources.configured()
+        boards = cfg.setdefault("pages_carrieres", [])
+        if any(b["plateforme"] == platform and str(b["id"]) == board for b in boards):
+            return back("/sources", f"{board} ({platform}) est déjà suivie.", "info")
+        boards.append({"plateforme": platform, "id": board, "entreprise": company.strip() or board})
+        config.write_yaml(config.SOURCES_FILE, cfg, config.header_of(config.SOURCES_FILE))
+        with db.session() as s:
+            db.log(s, "source ajoutée", f"{platform}:{board}")
+            s.commit()
+        return back("/sources", f"Ajouté : {company or board} ({platform}). Clique sur « Tester » pour vérifier.")
+
+    @app.post("/sources/basculer")
+    def sources_toggle(ref: str = Form(...)):
+        cfg = sources.configured()
+        key = {"adzuna": "adzuna", "france-travail": "france_travail", "email": "alertes_email"}.get(ref)
+        if key:
+            block = cfg.setdefault(key, {})
+            block["active"] = not block.get("active", False)
+        else:
+            for b in cfg.get("pages_carrieres") or []:
+                if f"{b['plateforme']}:{b['id']}" == ref:
+                    b["active"] = not b.get("active", True)
+        config.write_yaml(config.SOURCES_FILE, cfg, config.header_of(config.SOURCES_FILE))
+        return back("/sources", "Source mise à jour.")
+
+    @app.post("/sources/supprimer")
+    def sources_remove(ref: str = Form(...)):
+        cfg = sources.configured()
+        cfg["pages_carrieres"] = [b for b in cfg.get("pages_carrieres") or [] if f"{b['plateforme']}:{b['id']}" != ref]
+        config.write_yaml(config.SOURCES_FILE, cfg, config.header_of(config.SOURCES_FILE))
+        return back("/sources", "Source retirée. Les offres déjà collectées sont conservées.")
+
+    @app.post("/sources/tester")
+    def sources_test(ref: str = Form(...)):
+        job = next((j for j in sources.jobs({**sources.configured(), **_force_active(ref)}) if j.ref == ref), None)
+        if not job:
+            return back("/sources", "Source inconnue.", "err")
+        try:
+            n = len(job.run(Http()))
+        except SourceError as exc:
+            return back("/sources", f"{job.label} : {exc}", "err")
+        except Exception as exc:  # noqa: BLE001
+            return back("/sources", f"{job.label} : erreur {type(exc).__name__}", "err")
+        return back("/sources", f"{job.label} répond : {n} offre(s) de stage trouvée(s) (rien n'a été enregistré).")
+
+    # ---------- Journal et données ----------
+    @app.get("/journal", response_class=HTMLResponse)
+    def journal(request: Request):
+        with db.session() as s:
+            logs = s.exec(select(ActionLog).order_by(col(ActionLog.at).desc()).limit(300)).all()
+        return render(request, "journal.html", logs=logs)
+
+    @app.get("/donnees/export")
+    def export():
+        with db.session() as s:
+            offers = [o.model_dump(mode="json") for o in s.exec(select(Offer))]
+            events = [e.model_dump(mode="json") for e in s.exec(select(StatusEvent))]
+            docs = [d.model_dump(mode="json") for d in s.exec(select(Document))]
+        body = json.dumps({"offres": offers, "historique": events, "documents": docs}, ensure_ascii=False, indent=1)
+        return Response(body, media_type="application/json", headers={"Content-Disposition": "attachment; filename=agent-stage-export.json"})
+
+    @app.post("/donnees/supprimer")
+    def purge(confirm: str = Form("")):
+        if confirm.strip() != "SUPPRIMER":
+            return back("/journal", "Tape SUPPRIMER pour confirmer.", "err")
+        from ..cli import purge_data
+        purge_data(keep_config=True)
+        return back("/", "Toutes les offres, l'historique et le journal ont été supprimés.")
+
+
+def _force_active(ref: str) -> dict:
+    """Pour « Tester » une source désactivée sans modifier la configuration."""
+    cfg = sources.configured()
+    key = {"adzuna": "adzuna", "france-travail": "france_travail", "email": "alertes_email"}.get(ref)
+    if key:
+        return {key: {**(cfg.get(key) or {}), "active": True}}
+    boards = [{**b, "active": True} if f"{b['plateforme']}:{b['id']}" == ref else b for b in cfg.get("pages_carrieres") or []]
+    return {"pages_carrieres": boards}

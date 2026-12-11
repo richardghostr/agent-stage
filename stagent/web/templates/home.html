@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_macros.html" import offer_row %}
+{% block content %}
+<h1 class="h1">Tableau de bord</h1>
+
+<section class="kpis" aria-label="Chiffres clés">
+  {% for label, val, url in [
+    ("Offres détectées", stats.detected, "/offres?tout=1"),
+    ("Pertinentes", stats.relevant, "/offres"),
+    ("Candidatures préparées", stats.prepared, "/offres?statut=Candidature%20%C3%A0%20pr%C3%A9parer"),
+    ("Envoyées", stats.sent, "/offres?statut=Envoy%C3%A9e&tout=1"),
+    ("Réponses reçues", stats.answers, None),
+    ("Entretiens", stats.interviews, "/offres?statut=Entretien&tout=1"),
+    ("Refus", stats.refused, "/offres?statut=Refus%C3%A9e&tout=1"),
+    ("En attente", stats.waiting, None),
+  ] %}
+  <div class="kpi">
+    {% if url %}<a class="kpi__in" href="{{ url }}">{% else %}<div class="kpi__in">{% endif %}<span class="kpi__v">{{ val }}</span><span class="kpi__l">{{ label }}</span>{% if url %}</a>{% else %}</div>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+{% if missing %}
+<p class="notice">Ton profil a {{ missing|length }} réponse(s) de formulaire vides ({{ missing|join(", ")|replace("_", " ") }}).
+  Elles seront demandées avant de remplir un formulaire. <a href="/profil#reponses">Compléter</a></p>
+{% endif %}
+
+<div class="grid2">
+  <section class="panel">
+    <header class="panel__head"><h2>À regarder en premier</h2><a href="/offres">Toutes les offres</a></header>
+    {% if top %}
+      <ul class="olist">{% for o in top %}{{ offer_row(o) }}{% endfor %}</ul>
+    {% else %}
+      <p class="empty">Aucune offre pertinente en attente. Lance une recherche, ou ajoute des pages carrières dans <a href="/sources">Sources</a>.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <header class="panel__head"><h2>Répartition</h2></header>
+    <ul class="bars">
+      {% set total = stats.by_cat.values()|sum or 1 %}
+      {% for c in CATEGORIES %}
+      <li>
+        <a href="/offres?cat={{ c|urlencode }}">{{ c }}</a>
+        <progress class="bar bar--{{ loop.index }}" max="{{ total }}" value="{{ stats.by_cat[c] }}"></progress>
+        <span class="mono">{{ stats.by_cat[c] }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if todo %}
+      <h3 class="h3">Candidatures en préparation</h3>
+      <ul class="olist">{% for o in todo %}{{ offer_row(o) }}{% endfor %}</ul>
+    {% endif %}
+    {% if reminders %}
+      <h3 class="h3">À relancer</h3>
+      <ul class="olist">{% for o in reminders %}{{ offer_row(o) }}{% endfor %}</ul>
+    {% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <header class="panel__head"><h2>Dernières recherches</h2>
+    <span class="muted">{% if next_runs %}Prochaine recherche : {{ next_runs.get("collecte", "–") }} · résumé : {{ next_runs.get("resume", "–") }}{% else %}Planification désactivée{% endif %}</span>
+  </header>
+  {% if runs %}
+  <table class="table">
+    <thead><tr><th>Source</th><th>Quand</th><th>Résultat</th><th class="num">Nouvelles</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr><td>{{ r.source }}</td><td>{{ r.started_at|fr_datetime }}</td>
+        <td>{% if r.ok %}<span class="ok">ok</span>{% else %}<span class="err">erreur</span>{% endif %} {{ r.message }}</td>
+        <td class="num">{{ r.new }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Aucune recherche pour l'instant.</p>
+  {% endif %}
+</section>
+{% endblock %}

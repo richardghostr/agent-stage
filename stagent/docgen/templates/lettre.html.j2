@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="{{ 'en' if english else 'fr' }}">
+<head>
+<meta charset="utf-8">
+<title>Lettre {{ p.identite.prenom }} {{ p.identite.nom }}</title>
+<style>
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-Bold.ttf"); font-weight: 700; }
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-Italic.ttf"); font-style: italic; }
+  @font-face { font-family: "Caladea"; src: url("{{ fonts }}/Caladea-Bold.ttf"); font-weight: 700; }
+  @page { size: A4; margin: 0; }
+  html, body { margin: 0; }
+  body { font-family: "Gelasio", Georgia, serif; font-size: 11pt; line-height: 1.42; color: #000; }
+  .page { width: 210mm; padding: 2cm 2.2cm 1.8cm; box-sizing: border-box; }
+  .me { line-height: 1.3; }
+  .me .name { font: 700 14pt "Caladea", Cambria, serif; }
+  .to { margin: 22pt 0 0 auto; width: 50%; line-height: 1.3; }
+  .date { text-align: right; margin: 16pt 0 18pt; }
+  .obj { font-weight: 700; margin-bottom: 14pt; }
+  p { margin: 0 0 9pt; text-align: justify; hyphens: auto; }
+  .sign { margin-top: 18pt; }
+  a { color: inherit; text-decoration: none; }
+</style>
+</head>
+<body><div class="page">
+  <div class="me">
+    <div class="name">{{ p.identite.prenom }} {{ p.identite.nom }}</div>
+    {% if p.identite.ville %}<div>{{ p.identite.ville }}</div>{% endif %}
+    <div>{{ p.identite.telephone }} · {{ cvp.email_cv or p.identite.email }}</div>
+    {% if p.identite.portfolio %}<div>{{ p.identite.portfolio|replace("https://", "") }}</div>{% endif %}
+  </div>
+  <div class="to">
+    <div><b>{{ company or ("Hiring team" if english else "Service recrutement") }}</b></div>
+    {% if location %}<div>{{ location }}</div>{% endif %}
+  </div>
+  <div class="date">{% if english %}{{ date }}{% elif p.identite.ville %}{{ p.identite.ville.split(",")[0] }}, le {{ date }}{% else %}Le {{ date }}{% endif %}</div>
+  <div class="obj">{% if english %}Subject: Internship application – {{ title }}{% else %}Objet : candidature au stage « {{ title }} »{% endif %}</div>
+  <p>{% if english %}Dear Hiring Team,{% else %}Madame, Monsieur,{% endif %}</p>
+  {% for para in paragraphs %}<p>{{ para }}</p>{% endfor %}
+  <p>{% if english %}Kind regards,{% else %}Je vous prie d'agréer, Madame, Monsieur, l'expression de mes salutations distinguées.{% endif %}</p>
+  <div class="sign">{{ p.identite.prenom }} {{ p.identite.nom }}</div>
+</div></body>
+</html>

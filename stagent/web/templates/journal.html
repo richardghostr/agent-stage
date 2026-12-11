@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Journal · Agent de stage{% endblock %}
+{% block content %}
+<h1 class="h1">Journal des actions</h1>
+<div class="grid2 grid2--wide">
+  <section class="panel">
+    {% if logs %}
+    <table class="table">
+      <thead><tr><th>Quand</th><th>Action</th><th>Détail</th></tr></thead>
+      <tbody>{% for l in logs %}<tr><td class="nowrap mono small">{{ l.at|fr_datetime }}</td><td>{{ l.action }}</td><td class="muted">{{ l.detail }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% else %}<p class="empty">Rien pour l'instant.</p>{% endif %}
+  </section>
+  <section class="panel stack">
+    <header class="panel__head"><h2>Tes données</h2></header>
+    <p class="small">Tout est stocké sur cet ordinateur, dans le dossier <code>data/</code>. Les mots de passe et clés restent dans <code>.env</code>.</p>
+    <a class="btn" href="/donnees/export">Exporter les offres et l'historique (JSON)</a>
+    <form method="post" action="/donnees/supprimer" class="stack danger">
+      <label>Supprimer toutes les offres, l'historique et le journal. Le profil et les critères sont gardés.
+        <input name="confirm" placeholder="Tape SUPPRIMER" autocomplete="off"></label>
+      <button class="btn btn--danger" type="submit">Supprimer les données</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

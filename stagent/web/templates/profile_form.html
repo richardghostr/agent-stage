@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+{% block title %}{{ "Bienvenue" if onboarding else "Mon profil" }} · Agent de stage{% endblock %}
+
+{% macro field(name, label, value, type="text", hint="", placeholder="", required=false, wide=false) -%}
+<label class="f{{ ' f--wide' if wide }}">
+  <span class="f__label">{{ label }}{% if required %} <span class="req">*</span>{% endif %}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}" placeholder="{{ placeholder }}" {% if required %}required{% endif %}>
+  {% if hint %}<span class="f__hint">{{ hint }}</span>{% endif %}
+</label>
+{%- endmacro %}
+
+{% macro area(name, label, value, rows=3, hint="", placeholder="", wide=true) -%}
+<label class="f{{ ' f--wide' if wide }}">
+  <span class="f__label">{{ label }}</span>
+  <textarea name="{{ name }}" rows="{{ rows }}" placeholder="{{ placeholder }}">{{ value if value is not none else '' }}</textarea>
+  {% if hint %}<span class="f__hint">{{ hint }}</span>{% endif %}
+</label>
+{%- endmacro %}
+
+{# Un élément répétable (formation, expérience, projet, certification). i = index ou "__i__" pour le modèle. #}
+{% macro item(sect, i, v) -%}
+{% set pre = {"formation": "form", "experiences": "exp", "projets": "proj", "certifications": "cert"}[sect] %}
+<fieldset class="card" data-item>
+  <div class="card__bar">
+    <span class="card__title" data-item-title>{{ v.ecole or v.poste or v.titre or ("Nouvel élément" if sect != "certifications" else "Nouvelle certification") }}</span>
+    <button type="button" class="btn btn--small btn--ghost" data-remove>Retirer</button>
+  </div>
+  <input type="hidden" name="{{ pre }}-{{ i }}-_extra" value="{{ v._extra }}">
+  <div class="grid-f">
+  {% if sect == "formation" %}
+    {{ field(pre ~ "-" ~ i ~ "-ecole", "Établissement (tel qu'affiché sur le CV)", v.ecole, placeholder="Université de Lyon – Faculté des sciences", wide=true) }}
+    {{ field(pre ~ "-" ~ i ~ "-ecole_courte", "Nom court", v.ecole_courte, hint="Pour la lettre : « Étudiante en M1 (Université de Lyon) »") }}
+    {{ field(pre ~ "-" ~ i ~ "-lieu", "Ville", v.lieu) }}
+    {{ field(pre ~ "-" ~ i ~ "-periode_cv", "Période", v.periode_cv, placeholder="2025 – Présent") }}
+    {{ field(pre ~ "-" ~ i ~ "-annee_etudes_post_bac", "Année d'études après le bac", v.annee_etudes_post_bac, type="number", hint="4 = M1 ou 4e année. Sert à comparer avec le niveau demandé.") }}
+    {{ field(pre ~ "-" ~ i ~ "-diplome", "Diplôme / spécialité", v.diplome, placeholder="Master 1 **Science des données**", hint="**texte** = en gras sur le CV", wide=true) }}
+    {{ field(pre ~ "-" ~ i ~ "-cours", "Cours clés", v.cours, placeholder="Machine learning, Statistique, Bases de données", hint="Séparés par des virgules", wide=true) }}
+    {{ field(pre ~ "-" ~ i ~ "-diplome_prevu", "Année d'obtention prévue", v.diplome_prevu, placeholder="2027") }}
+  {% elif sect == "experiences" %}
+    {{ field(pre ~ "-" ~ i ~ "-poste", "Poste", v.poste, placeholder="Stagiaire Data Analyst") }}
+    {{ field(pre ~ "-" ~ i ~ "-entreprise", "Entreprise", v.entreprise) }}
+    {{ field(pre ~ "-" ~ i ~ "-lieu", "Ville", v.lieu) }}
+    {{ field(pre ~ "-" ~ i ~ "-periode_cv", "Période", v.periode_cv, placeholder="mai – août 2025") }}
+    <label class="f"><span class="f__label">Type</span>
+      <select name="{{ pre }}-{{ i }}-type">{% for t in ["stage", "alternance", "emploi", "job étudiant", "bénévolat"] %}<option {% if v.type == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+    {{ field(pre ~ "-" ~ i ~ "-technologies", "Outils utilisés", v.technologies, placeholder="SQL, Python, Power BI", hint="Séparés par des virgules. Comptent comme expérience professionnelle dans la note.") }}
+    {{ area(pre ~ "-" ~ i ~ "-puces_cv", "Ce que tu as fait (une ligne = une puce du CV)", v.puces_cv, rows=4,
+            placeholder="Analyse des ventes de **3 magasins** avec SQL\nCréation de **2 tableaux de bord** pour l'équipe commerciale", hint="Mets tes vrais chiffres. Rien n'est ajouté par l'agent.") }}
+  {% elif sect == "projets" %}
+    {{ field(pre ~ "-" ~ i ~ "-titre", "Titre du projet", v.titre, wide=true) }}
+    {{ field(pre ~ "-" ~ i ~ "-contexte", "Contexte", v.contexte, placeholder="Projet de master, en binôme") }}
+    <label class="f f--check"><input type="checkbox" name="{{ pre }}-{{ i }}-travail_en_equipe" {% if v.travail_en_equipe %}checked{% endif %}> Projet d'équipe</label>
+    {{ field(pre ~ "-" ~ i ~ "-contribution_personnelle", "Ta part (projet d'équipe)", v.contribution_personnelle, wide=true, hint="La lettre décrira ta part, pas tout le projet.") }}
+    {{ field(pre ~ "-" ~ i ~ "-technologies", "Technologies", v.technologies, placeholder="Python, pandas, XGBoost", hint="Séparées par des virgules : servent à choisir les projets à mettre en avant.", wide=true) }}
+    {{ area(pre ~ "-" ~ i ~ "-resume", "En une phrase", v.resume, rows=2) }}
+    {{ field(pre ~ "-" ~ i ~ "-resultat", "Résultat", v.resultat, placeholder="Erreur réduite de 18 % par rapport à la référence", wide=true) }}
+    {{ area(pre ~ "-" ~ i ~ "-puces_cv", "Puces du CV (2 lignes courtes)", v.puces_cv, rows=2) }}
+    {{ field(pre ~ "-" ~ i ~ "-depot", "Lien (GitHub, démo…)", v.depot, type="url", wide=true) }}
+  {% else %}
+    {{ field(pre ~ "-" ~ i ~ "-titre", "Intitulé", v.titre) }}
+    {{ field(pre ~ "-" ~ i ~ "-organisme", "Organisme", v.organisme) }}
+    {{ field(pre ~ "-" ~ i ~ "-date", "Date", v.date, placeholder="2026-01") }}
+    {{ field(pre ~ "-" ~ i ~ "-lien", "Lien de vérification", v.lien, type="url") }}
+  {% endif %}
+  </div>
+</fieldset>
+{%- endmacro %}
+
+{% macro repeat(sect, title, add_label, empty_text) -%}
+<div class="repeat" data-repeat="{{ sect }}">
+  <div data-list>
+    {% for v in f["items"][sect] %}{{ item(sect, loop.index0, v) }}{% endfor %}
+  </div>
+  {% if not f["items"][sect] %}<p class="empty" data-empty>{{ empty_text }}</p>{% endif %}
+  <template data-template>{{ item(sect, "__i__", {"_extra": ""}) }}</template>
+  <button type="button" class="btn" data-add>+ {{ add_label }}</button>
+</div>
+{%- endmacro %}
+
+{% block content %}
+<script type="application/json" id="domain-presets">{{ domain_presets|safe }}</script>
+{% set p = f.p %}
+{% if onboarding %}
+<section class="hero">
+  <p class="hero__kicker">Bienvenue</p>
+  <h1 class="hero__title">Présente-toi une fois.<br>L'agent s'occupe du reste.</h1>
+  <p class="hero__lead">Ton profil sert à noter les offres, adapter ton CV, écrire tes lettres et remplir les formulaires. Rien n'est inventé : l'agent n'utilise que ce que tu indiques ici. Tout reste sur ton ordinateur.</p>
+</section>
+
+<section class="panel import" id="import">
+  <header class="panel__head"><h2>Gagne du temps : importe ton CV</h2><span class="muted small">Facultatif · PDF, Word ou texte</span></header>
+  <form method="post" action="/bienvenue/importer" enctype="multipart/form-data" class="import__form">
+    <label class="drop"><span class="drop__icon" aria-hidden="true">⇪</span><span><b>Ton CV</b><br><span class="muted small">pour pré-remplir le formulaire</span></span>
+      <input type="file" name="cv" accept=".pdf,.docx,.txt,.md"></label>
+    <label class="drop"><span class="drop__icon" aria-hidden="true">✉</span><span><b>Ta lettre de motivation de base</b><br><span class="muted small">gardée comme modèle</span></span>
+      <input type="file" name="lettre" accept=".pdf,.docx,.txt,.md"></label>
+    <button class="btn btn--primary" type="submit" data-busy="Lecture en cours…">Importer et pré-remplir</button>
+  </form>
+  <p class="muted small">{% if ia_ready %}L'IA locale est prête : elle structure ton CV plus finement (formation, expériences, projets).{% else %}Sans IA locale, l'import repère tes coordonnées, compétences, langues et sections ; tu complètes le reste.{% endif %}
+    Tout s'affiche ci-dessous pour que tu vérifies avant d'enregistrer.</p>
+</section>
+{% else %}
+<div class="titlebar">
+  <h1 class="h1">Mon profil</h1>
+  <details class="importbox">
+    <summary class="btn">Importer un CV ou une lettre</summary>
+    <form method="post" action="/profil/importer" enctype="multipart/form-data" class="stack">
+      <label>Fichier (PDF, Word ou texte) <input type="file" name="fichier" accept=".pdf,.docx,.txt,.md" required></label>
+      <label>C'est… <select name="kind"><option value="cv">mon CV (complète les champs vides)</option><option value="lettre">ma lettre de motivation de base</option></select></label>
+      <button class="btn btn--primary" type="submit" data-busy="Lecture en cours…">Importer</button>
+    </form>
+  </details>
+</div>
+{% endif %}
+
+{% if notice %}<div class="flash flash--info" role="status">{{ notice|safe }}</div>{% endif %}
+{% if form_error %}<p class="flash flash--err" role="alert">{{ form_error }}</p>{% endif %}
+
+<form method="post" action="/profil/formulaire" class="pform {{ 'pform--wizard' if onboarding }}" data-pform {% if onboarding %}data-wizard{% endif %}>
+  <input type="hidden" name="mode" value="{{ 'onboarding' if onboarding else 'edition' }}">
+  {% if p.documents and p.documents.cv_original %}<input type="hidden" name="documents.cv_original" value="{{ p.documents.cv_original }}">{% endif %}
+
+  <nav class="steps" aria-label="Étapes du profil">
+    {% set sections = [("moi", "Moi"), ("recherche", "Ce que je cherche"), ("formation", "Formation"), ("experiences", "Expériences"), ("projets", "Projets"), ("competences", "Compétences"), ("documents", "CV et lettre"), ("questions", "Questions fréquentes")] %}
+    {% for key, label in sections %}<a href="#s-{{ key }}" class="steps__item" data-step-link="{{ loop.index0 }}"><span class="steps__n">{{ loop.index }}</span>{{ label }}</a>{% endfor %}
+  </nav>
+
+  <div class="pform__body">
+  <section class="psec" id="s-moi" data-step>
+    <h2 class="psec__title">Qui es-tu ?</h2>
+    <div class="grid-f">
+      {{ field("identite.prenom", "Prénom", p.identite.prenom, required=true) }}
+      {{ field("identite.nom", "Nom", p.identite.nom, required=true) }}
+      {{ field("identite.statut", "Ta situation en quelques mots", p.identite.statut, placeholder="Étudiante en master 1", hint="Ouvre ta lettre : « Étudiante en master 1 (Université…), je vous propose… »", wide=true) }}
+      {{ field("identite.email", "E-mail", p.identite.email, type="email", required=true) }}
+      {{ field("identite.telephone", "Téléphone", p.identite.telephone, type="tel") }}
+      {{ field("identite.ville", "Ville", p.identite.ville) }}
+      {{ field("identite.linkedin", "LinkedIn", p.identite.linkedin, type="url", placeholder="https://www.linkedin.com/in/…") }}
+      {{ field("identite.github", "GitHub", p.identite.github, type="url", placeholder="https://github.com/…") }}
+      {{ field("identite.portfolio", "Portfolio / site", p.identite.portfolio, type="url") }}
+    </div>
+  </section>
+
+  <section class="psec" id="s-recherche" data-step>
+    <h2 class="psec__title">Ce que tu cherches</h2>
+    <div class="grid-f">
+      <label class="f"><span class="f__label">Type de contrat (sur ton CV)</span>
+        <select name="recherche.type">{% for t in ["stage", "alternance", "stage ou alternance", "premier emploi"] %}<option {% if p.recherche.type == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+      {{ field("recherche.intitule_par_defaut", "Poste visé", p.recherche.intitule_par_defaut, placeholder="Data Analyst") }}
+      {{ field("recherche.disponibilite", "Disponible à partir de", (p.recherche.disponibilite or "")[:7], type="month") }}
+      {{ field("recherche.duree_texte", "Durée (texte du CV)", p.recherche.duree_texte, placeholder="6 mois") }}
+      {{ field("recherche.mobilite", "Mobilité (texte du CV)", p.recherche.mobilite, placeholder="Lyon (mobilité possible)", wide=true) }}
+    </div>
+    {% if onboarding %}
+    <h3 class="h3">Pour trier les offres</h3>
+    <div class="grid-f">
+      <label class="f"><span class="f__label">Offres à garder</span>
+        <select name="crit.contrat">{% for t in ["stage", "alternance", "les deux"] %}<option {% if f.crit.contrat == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+      <label class="f"><span class="f__label">Domaine</span>
+        <select name="crit.domaine" data-domain>{% for k, d in f.domains.items() %}<option value="{{ k }}" {% if f.crit.domaine == k %}selected{% endif %}>{{ d.label }}</option>{% endfor %}</select></label>
+      {{ field("crit.duree_min", "Durée minimale (mois)", f.crit.duree_min, type="number") }}
+      {{ field("crit.duree_max", "Durée maximale (mois)", f.crit.duree_max, type="number") }}
+      {{ field("crit.debut_min", "Début au plus tôt", f.crit.debut_min, type="date") }}
+      {{ field("crit.debut_max", "Début au plus tard", f.crit.debut_max, type="date") }}
+      <fieldset class="f f--wide zone">
+        <span class="f__label">Où ?</span>
+        <label class="f--check"><input type="radio" name="crit.zone" value="idf" {% if f.crit.zone_idf %}checked{% endif %} data-zone> Île-de-France (toutes les villes)</label>
+        <label class="f--check"><input type="radio" name="crit.zone" value="autre" {% if not f.crit.zone_idf %}checked{% endif %} data-zone> Une autre région</label>
+        <div class="grid-f" data-zone-custom>
+          {{ field("crit.zone_nom", "Nom de la zone", f.crit.zone_nom, placeholder="Métropole de Lyon") }}
+          {{ field("crit.zone_lieux", "Villes", f.crit.zone_lieux, placeholder="Lyon, Villeurbanne, Bron", hint="Séparées par des virgules") }}
+          {{ field("crit.zone_codes", "Débuts de codes postaux", f.crit.zone_codes, placeholder="69", hint="Facultatif") }}
+        </div>
+        <label class="f--check"><input type="checkbox" name="crit.teletravail" {% if f.crit.teletravail %}checked{% endif %}> J'accepte aussi le télétravail complet</label>
+      </fieldset>
+      {{ area("crit.intitules", "Intitulés de postes qui t'intéressent (un par ligne)", f.crit.intitules, rows=5, hint="Un de ces mots dans le titre d'une offre = dans ta cible. Le choix du domaine les pré-remplit.") }}
+    </div>
+    {% else %}
+    <p class="muted small">Durée, dates, zones et domaine se règlent dans <a href="/criteres">Critères</a>.</p>
+    {% endif %}
+  </section>
+
+  <section class="psec" id="s-formation" data-step>
+    <h2 class="psec__title">Ta formation</h2>
+    <p class="muted small">La plus récente d'abord.</p>
+    {{ repeat("formation", "Formation", "Ajouter une formation", "Aucune formation pour l'instant.") }}
+  </section>
+
+  <section class="psec" id="s-experiences" data-step>
+    <h2 class="psec__title">Tes expériences</h2>
+    <p class="muted small">Stages, alternances, jobs, associatif. Pas encore d'expérience ? Passe à l'étape suivante : tes projets compteront.</p>
+    {{ repeat("experiences", "Expérience", "Ajouter une expérience", "Aucune expérience pour l'instant.") }}
+  </section>
+
+  <section class="psec" id="s-projets" data-step>
+    <h2 class="psec__title">Tes projets</h2>
+    <p class="muted small">Projets de cours, personnels, hackathons. Pour chaque offre, l'agent met en avant les deux plus proches.</p>
+    {{ repeat("projets", "Projet", "Ajouter un projet", "Aucun projet pour l'instant.") }}
+  </section>
+
+  <section class="psec" id="s-competences" data-step>
+    <h2 class="psec__title">Compétences, langues, certifications</h2>
+    <div class="grid-f">
+      {{ area("competences", "Compétences du CV (une catégorie par ligne)", f.competences, rows=5, placeholder="Langages : Python, SQL\nOutils : Git, Docker, Power BI", hint="Format : Catégorie : compétence, compétence") }}
+      {{ area("langues", "Langues (une par ligne)", f.langues, rows=3, placeholder="Français : langue maternelle\nAnglais : B2") }}
+      {{ field("soft_skills", "Qualités", f.soft_skills, placeholder="Rigueur, Curiosité, Esprit d'équipe", wide=true) }}
+      {{ field("centres_interet", "Centres d'intérêt", f.centres_interet, placeholder="Escalade, Photographie", wide=true) }}
+    </div>
+    <h3 class="h3">Certifications</h3>
+    {{ repeat("certifications", "Certification", "Ajouter une certification", "Aucune certification.") }}
+  </section>
+
+  <section class="psec" id="s-documents" data-step>
+    <h2 class="psec__title">Ton CV et ta lettre</h2>
+    <div class="grid-f">
+      {{ area("cv.profil", "Paragraphe « Profil » du CV", p.cv.profil if p.cv else "", rows=3, hint="3 lignes maximum, à la première personne.") }}
+      {{ field("cv.email_cv", "Autre e-mail à afficher sur le CV", p.cv.email_cv if p.cv else "", type="email", hint="Par exemple celui de ton école. Vide = ton e-mail principal.") }}
+      {% if p.documents and p.documents.cv_original %}
+      <label class="f f--check f--wide"><input type="checkbox" name="cv.utiliser_original" {% if p.cv and p.cv.utiliser_original %}checked{% endif %}>
+        Joindre mon CV importé tel quel ({{ p.documents.cv_original.split("/")[-1].split("\\")[-1] }}) au lieu du CV adapté à chaque offre</label>
+      {% endif %}
+      {{ area("lettre_base", "Ta lettre de motivation de base", p.lettre_base, rows=10,
+              placeholder="Colle ici ta lettre habituelle (sans l'en-tête ni la signature).\nTu peux y mettre [Entreprise] et [Poste] : l'agent les remplacera.",
+              hint="Avec l'IA, elle sert de modèle de ton et de contenu. Sans IA, l'agent la reprend en remplaçant [Entreprise] et [Poste].") }}
+    </div>
+  </section>
+
+  <section class="psec" id="s-questions" data-step>
+    <h2 class="psec__title">Les questions que posent tous les formulaires</h2>
+    <p class="muted small">Laisse vide si tu préfères répondre au cas par cas : l'agent te le demandera, il ne devinera jamais.</p>
+    <div class="grid-f">
+      {% set rep = p.reponses_formulaires or {} %}
+      <label class="f"><span class="f__label">Autorisé(e) à travailler en France ?</span>
+        <select name="rep.autorise_a_travailler_en_france"><option value="">—</option>{% for o in ["Oui", "Non", "Oui, avec convention de stage"] %}<option {% if rep.autorise_a_travailler_en_france == o %}selected{% endif %}>{{ o }}</option>{% endfor %}</select></label>
+      <label class="f"><span class="f__label">Convention de stage possible ?</span>
+        <select name="rep.convention_de_stage_possible"><option value="">—</option>{% for o in ["Oui", "Non"] %}<option {% if rep.convention_de_stage_possible == o %}selected{% endif %}>{{ o }}</option>{% endfor %}</select></label>
+      {{ field("rep.gratification_souhaitee", "Gratification souhaitée", rep.gratification_souhaitee, placeholder="Selon la grille de l'entreprise") }}
+      {{ field("rep.comment_avez_vous_connu_l_offre", "« Comment avez-vous connu l'offre ? »", rep.comment_avez_vous_connu_l_offre, hint="Vide = déduit de la source de l'offre") }}
+      {{ area("motivation.message_personnel", "Ce qui te motive, en une phrase", p.motivation.message_personnel if p.motivation else "", rows=2, hint="Donne le ton de tes lettres. Jamais recopié tel quel.") }}
+    </div>
+  </section>
+  </div>
+
+  <div class="pform__bar">
+    <button type="button" class="btn" data-prev hidden>Précédent</button>
+    <span class="pform__progress" data-progress></span>
+    <button type="button" class="btn btn--primary" data-next hidden>Suivant</button>
+    <button type="submit" class="btn btn--primary" data-submit>{{ "Terminer et découvrir mes offres" if onboarding else "Enregistrer mon profil" }}</button>
+  </div>
+</form>
+
+{% if not onboarding %}
+<div class="grid2">
+  <section class="panel">
+    <header class="panel__head"><h2>Ce que l'agent retient de tes compétences</h2></header>
+    <p class="muted small">« utilisé » = au moins un projet ou une expérience · « déclaré (CV) » = listé sans projet associé · « notions » = cours ou certification. Survole une étiquette pour voir la preuve.</p>
+    {% for fam, its in families.items() %}
+      <h3 class="h3">{{ fam }}</h3>
+      <ul class="chips">{% for e in its %}<li class="chip {% if e.level in ('notions', 'déclaré (CV)') %}chip--soft{% else %}chip--ok{% endif %}" title="{{ e.summary }}">{{ e.skill }} <span class="small">{{ e.level }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="empty">Ajoute des projets ou des expériences avec leurs outils.</p>{% endfor %}
+  </section>
+  <section class="panel">
+    <details>
+      <summary class="h3">Mode avancé : modifier le fichier du profil</summary>
+      <p class="muted small">Pour les réglages qui n'apparaissent pas dans le formulaire (niveaux déclarés, lignes du CV…). Le format est vérifié avant l'enregistrement.</p>
+      <form method="post" action="/profil" class="stack">
+        <textarea name="text" rows="22" class="code" spellcheck="false">{{ text }}</textarea>
+        <button class="btn" type="submit">Vérifier et enregistrer le fichier</button>
+      </form>
+    </details>
+  </section>
+</div>
+{% endif %}
+<script type="application/json" id="domain-presets">{{ domain_presets|safe }}</script>
+{% endblock %}

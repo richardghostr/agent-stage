@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Ajouter une offre · Agent de stage{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/offres">Offres</a> /</p>
+<h1 class="h1">Ajouter une offre</h1>
+<p class="muted">Pour une annonce vue ailleurs (forum, réseau, site sans alerte). Elle sera notée comme les autres.</p>
+<form method="post" action="/offres/nouvelle" class="panel stack narrow">
+  <label>Intitulé * <input name="title" required maxlength="200"></label>
+  <label>Entreprise <input name="company" maxlength="120"></label>
+  <label>Lieu <input name="location" maxlength="120" placeholder="ex. Paris, La Défense"></label>
+  <label>Lien de l'annonce <input name="url" type="url" placeholder="https://"></label>
+  <label>Description complète <textarea name="description" rows="12"></textarea></label>
+  <button class="btn btn--primary" type="submit">Ajouter et noter</button>
+</form>
+{% endblock %}

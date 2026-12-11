@@ -1,0 +1,30 @@
+{% macro cat_badge(cat) -%}
+  {%- set k = {"Très pertinente":"tp","Pertinente":"p","À examiner":"ex","Peu pertinente":"pp","Incompatible":"inc"}.get(cat or "", "none") -%}
+  <span class="badge badge--{{ k }}">{{ cat or "non notée" }}</span>
+{%- endmacro %}
+
+{% macro score_pill(o) -%}
+  {%- set k = {"Très pertinente":"tp","Pertinente":"p","À examiner":"ex","Peu pertinente":"pp","Incompatible":"inc"}.get(o.category or "", "none") -%}
+  <span class="score score--{{ k }}" title="{{ o.category }}">{{ o.score if o.score is not none else "–" }}</span>
+{%- endmacro %}
+
+{% macro offer_row(o) -%}
+<li class="orow">
+  {{ score_pill(o) }}
+  <div class="orow__main">
+    <a class="orow__title" href="/offres/{{ o.id }}">{{ o.title }}</a>
+    <span class="orow__meta">{{ o.company or "Entreprise inconnue" }}{% if o.location %} · {{ o.location }}{% endif %}</span>
+  </div>
+  <span class="orow__status">{{ o.status }}</span>
+</li>
+{%- endmacro %}
+
+{% macro doc_form(doc, flags, rows) -%}
+<form method="post" action="/documents/{{ doc.id }}" class="stack">
+  <textarea name="text" rows="{{ rows }}">{{ doc.content }}</textarea>
+  {% if flags %}
+  <ul class="flags">{% for f in flags %}<li class="flag flag--{{ 'err' if f.level == 'erreur' else 'warn' }}">{{ f.message }}</li>{% endfor %}</ul>
+  {% else %}<p class="ok small">Aucun écart avec ton profil.</p>{% endif %}
+  <button class="btn btn--small" type="submit">Enregistrer et revérifier</button>
+</form>
+{%- endmacro %}

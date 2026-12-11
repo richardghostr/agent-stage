@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>CV {{ p.identite.prenom }} {{ p.identite.nom }}</title>
+<style>
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-Regular.ttf"); font-weight: 400; font-style: normal; }
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-Bold.ttf"); font-weight: 700; font-style: normal; }
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-Italic.ttf"); font-weight: 400; font-style: italic; }
+  @font-face { font-family: "Gelasio"; src: url("{{ fonts }}/Gelasio-BoldItalic.ttf"); font-weight: 700; font-style: italic; }
+  @font-face { font-family: "Caladea"; src: url("{{ fonts }}/Caladea-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "Caladea"; src: url("{{ fonts }}/Caladea-Bold.ttf"); font-weight: 700; }
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: "Gelasio", Georgia, serif; font-size: 10pt; line-height: 1.14; color: #000; }
+  .page { width: 210mm; padding: 0.85cm 1.27cm 0.75cm; }
+  a { color: inherit; text-decoration: none; }
+  .head { text-align: center; }
+  .name { font: 700 15pt/1.2 "Caladea", Cambria, serif; }
+  .seek { margin-top: 1pt; }
+  .seek .k { font: 700 14.4pt "Caladea", Cambria, serif; }
+  .seek .v { font-weight: 700; font-size: 12pt; }
+  .u { text-decoration: underline; font-weight: 700; }
+  h2 { font: 700 12pt "Caladea", Cambria, serif; margin: 5pt 0 2.5pt; padding-bottom: 0.5pt; border-bottom: 0.4pt solid #000; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { position: relative; padding-left: 0.69cm; }
+  li::before { content: "—"; position: absolute; left: 0; }
+  .lr { display: flex; justify-content: space-between; gap: 12pt; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12pt; }
+  .tech { font-style: italic; }
+  h2 .more { font: 400 9pt "Gelasio", Georgia, serif; text-decoration: underline; align-self: flex-end; }
+  .gap { height: 4pt; }
+  p { margin: 0; }
+</style>
+</head>
+<body><div class="page">
+<div class="head">
+  <div class="name">{{ p.identite.prenom }} {{ p.identite.nom }}</div>
+  <div class="seek"><span class="k">Recherche : {{ r.type|capitalize }}{% if d.target %} – {% endif %}</span><span class="v">{{ d.target|e }}</span></div>
+  {% if r.disponibilite_texte or r.duree_texte %}<div>{% if r.disponibilite_texte %}<b>Disponibilité :</b> {{ r.disponibilite_texte|capitalize }}{% endif %}{% if r.disponibilite_texte and r.duree_texte %} | {% endif %}{% if r.duree_texte %}<b>Durée :</b> {{ r.duree_texte }}{% endif %}</div>{% endif %}
+  <div>{% for kind, val in contact %}{% if kind == "email" %}<a href="mailto:{{ val|e }}">{{ val|e }}</a>{% else %}{{ val|e }}{% endif %}{% if not loop.last %} | {% endif %}{% endfor %}</div>
+  {% if links %}<div>{% for label, url in links %}<a class="u" href="{{ url }}">{{ label }}</a>{% if not loop.last %} <b>|</b> {% endif %}{% endfor %}</div>{% endif %}
+</div>
+
+{% if cv.profil %}
+<h2>PROFIL</h2>
+<p>{{ cv.profil|md }}</p>
+{% endif %}
+
+{% if d.lines_left %}
+<h2>COMPÉTENCES TECHNIQUES</h2>
+<div class="cols">
+  {% for col in [d.lines_left, d.lines_right] %}
+  <ul>
+    {% for line in col %}
+    <li><b>{{ line.label|e }} :</b> {% for it, strong in line.items %}{% if strong %}<b>{{ it|e }}</b>{% else %}{{ it|e }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if exps %}
+<h2>EXPÉRIENCE PROFESSIONNELLE</h2>
+{% for e in exps %}
+<div class="lr"><b>{{ e.entreprise|e }}</b><b>{{ e.lieu|e }}</b></div>
+<div class="lr"><i>{{ e.poste|e }}</i><i>{{ e.periode|md }}</i></div>
+<ul>{% for b in e.puces %}<li>{{ b|md }}</li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}
+
+{% if d.projects %}
+<h2 class="lr">PROJETS {% if p.identite.portfolio %}<a class="more" href="{{ p.identite.portfolio }}">tous mes projets : {{ p.identite.portfolio|replace("https://", "")|trim("/") }}</a>{% endif %}</h2>
+{% for pr in d.projects %}
+<p><b>{{ pr.title|md }}</b></p>
+{% if pr.techs %}<p class="tech">{{ pr.techs|e }}</p>{% endif %}
+<ul>{% for b in pr.bullets %}<li>{{ b|md }}</li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}
+
+<h2>FORMATION</h2>
+{% for f in p.formation %}
+{% if not loop.first %}<div class="gap"></div>{% endif %}
+<div class="lr"><span><b>{{ f.nom_cv or f.ecole }}</b>{% if f.lieu %}, {{ f.lieu }}{% endif %}</span><i>{{ f.periode_cv or f.periode or "" }}</i></div>
+{% if f.diplome %}<p>{{ f.diplome|md }}</p>{% endif %}
+{% if f.cours %}<p><i>Cours clés : {{ f.cours|join(", ") }}</i></p>{% endif %}
+{% endfor %}
+
+{% if certs %}
+<h2>CERTIFICATIONS &amp; FORMATIONS</h2>
+<ul>{% for c in certs %}<li>{{ c|md }}</li>{% endfor %}</ul>
+{% endif %}
+
+{% if langues %}
+<h2>LANGUES</h2>
+<p>{{ langues|e }}</p>
+{% endif %}
+
+{% if p.soft_skills or p.centres_interet %}
+<h2>{{ "SOFT SKILLS &amp; CENTRES D'INTÉRÊT" if p.soft_skills and p.centres_interet else "SOFT SKILLS" if p.soft_skills else "CENTRES D'INTÉRÊT" }}</h2>
+{% if p.soft_skills %}<p><b>Soft Skills :</b> {{ p.soft_skills|join(", ") }}</p>{% endif %}
+{% if p.centres_interet %}<p><b>Centres d'intérêt :</b> {{ p.centres_interet|join(", ") }}</p>{% endif %}
+{% endif %}
+</div></body>
+</html>

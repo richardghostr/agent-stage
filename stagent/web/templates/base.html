@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Agent de stage{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><span class="brand__dot"></span>Agent de stage</a>
+  <nav aria-label="Navigation principale">
+    {% for key, label, url in [("home","Tableau de bord","/"),("offers","Offres","/offres"),("profile","Profil","/profil"),("criteria","Critères","/criteres"),("sources","Sources","/sources"),("journal","Journal","/journal")] %}
+      <a href="{{ url }}" {% if nav == key %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <form method="post" action="/collecter" class="top__run">
+    <button class="btn btn--primary" type="submit" {% if collecting %}disabled{% endif %} data-collect>
+      {% if collecting %}Recherche en cours…{% else %}Lancer une recherche{% endif %}
+    </button>
+  </form>
+</header>
+<main class="wrap">
+  {% set q = request.query_params %}
+  {% if q.get('ok') %}<p class="flash flash--ok" role="status">{{ q.get('ok') }}</p>{% endif %}
+  {% if q.get('info') %}<p class="flash flash--info" role="status">{{ q.get('info') }}</p>{% endif %}
+  {% if q.get('err') %}<p class="flash flash--err" role="alert">{{ q.get('err') }}</p>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot wrap">Local : tes données restent sur cet ordinateur. Aucune candidature n'est envoyée sans ton clic.</footer>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

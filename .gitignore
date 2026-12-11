@@ -1,0 +1,12 @@
+# Secrets et données personnelles : ne jamais publier
+.env
+config/*.yaml
+!config/exemples/*.yaml
+data/
+documents/
+
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

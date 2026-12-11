@@ -1,0 +1,223 @@
+"""Orchestration : analyse (navigateur invisible) et pré-remplissage (fenêtre visible, sur ton ordinateur)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from pathlib import Path
+
+from sqlmodel import col, select
+
+from .. import config, db, profile as prof
+from ..db import APPLIED, ApplicationRun, Document, Offer, SavedAnswer, now
+from . import fields as fl, filler
+
+log = logging.getLogger("stagent.apply")
+_running: dict[int, threading.Thread] = {}
+
+
+class ApplyError(RuntimeError):
+    pass
+
+
+def settings() -> dict:
+    a = config.read_yaml(config.APP_FILE).get("candidature") or {}
+    return {"fenetre_visible": a.get("fenetre_visible", True), "attente_minutes": int(a.get("attente_minutes", 45)),
+            "delai_chargement_secondes": int(a.get("delai_chargement_secondes", 30))}
+
+
+def _context(offer_id: int):
+    """Tout ce qu'il faut pour remplir : offre, cible, valeurs, fichiers, réponses mémorisées."""
+    p = prof.load()
+    crit = config.read_yaml(config.CRITERIA_FILE)
+    with db.session() as s:
+        offer = s.get(Offer, offer_id)
+        if not offer:
+            raise ApplyError("Offre introuvable.")
+        if offer.status in APPLIED:
+            raise ApplyError("Une candidature a déjà été envoyée pour cette offre.")
+        docs = {d.kind: d for d in s.exec(select(Document).where(Document.offer_id == offer_id))}
+        saved = [(a.question, a.answer) for a in s.exec(select(SavedAnswer))]
+        s.expunge(offer)
+    if not docs:
+        raise ApplyError("Prépare et valide d'abord le dossier de candidature.")
+    if offer.status != "Prête à envoyer":
+        raise ApplyError("Valide d'abord le dossier (statut « Prête à envoyer »).")
+    letter = docs.get("lettre")
+    values = fl.profile_values(p, crit, json.loads(offer.sources or "[]"), letter.content if letter else None)
+    files = {}
+    if docs.get("cv") and docs["cv"].pdf_path and Path(docs["cv"].pdf_path).exists():
+        files["resume_file"] = docs["cv"].pdf_path
+    if letter and letter.pdf_path and Path(letter.pdf_path).exists():
+        files["cover_file"] = letter.pdf_path
+    tgt = filler.target(offer.url, offer.apply_url, offer.source)
+    return offer, tgt, values, files, saved
+
+
+def manual_sheet(offer_id: int) -> dict:
+    """Fiche pour candidater à la main : valeurs à copier, fichiers à joindre."""
+    offer, tgt, values, files, _ = _context(offer_id)
+    rows = [{"champ": fl.LABELS_FR.get(k, k), "valeur": v, "source": src} for k, (v, src) in values.items() if k != "cover_text"]
+    return {"url": tgt.url, "raison": tgt.blocked, "lignes": rows, "fichiers": files,
+            "lettre": values.get("cover_text", ("", ""))[0]}
+
+
+def _new_run(offer_id: int, mode: str, tgt: filler.Target) -> int:
+    with db.session() as s:
+        run = ApplicationRun(offer_id=offer_id, mode=mode, platform=tgt.platform, url=tgt.url or "")
+        s.add(run)
+        s.commit()
+        return run.id
+
+
+def _update(run_id: int, **kw) -> None:
+    with db.session() as s:
+        run = s.get(ApplicationRun, run_id)
+        for k, v in kw.items():
+            setattr(run, k, v)
+        if kw.get("state") and kw["state"] not in ("en cours", "à toi d'envoyer"):
+            run.finished_at = now()
+        s.add(run)
+        s.commit()
+
+
+def _open(pw, visible: bool):
+    if visible:
+        # Profil de navigateur propre à l'agent : garde tes connexions éventuelles d'une fois sur l'autre.
+        ctx = pw.chromium.launch_persistent_context(str(config.DATA_DIR / "navigateur"), headless=False, viewport=None)
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        return ctx, page
+    browser = pw.chromium.launch()
+    ctx = browser.new_context()
+    return ctx, ctx.new_page()
+
+
+def _process(page, run_id: int, tgt: filler.Target, values, files, saved, do_fill: bool) -> filler.ScanResult:
+    page.goto(tgt.url, wait_until="domcontentloaded", timeout=settings()["delai_chargement_secondes"] * 1000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=10_000)
+    except Exception:  # noqa: BLE001 - certaines pages ne se calment jamais
+        pass
+    result = filler.scan(page)
+    fl.plan_fields(result.fields, values, saved, files)
+    if result.login:
+        result.notes.append("Page de connexion détectée : l'agent s'arrête. Connecte-toi toi-même dans la fenêtre, puis relance le pré-remplissage.")
+    if result.captcha:
+        result.notes.append("CAPTCHA présent : l'agent n'y touche pas. Tu le valideras toi-même au moment d'envoyer.")
+    if not result.fields:
+        result.notes.append("Aucun champ trouvé : le formulaire s'ouvre peut-être après un bouton « Postuler ». Clique dessus, puis relance.")
+    if do_fill and not result.login and result.fields:
+        filler.fill(page, result.fields)
+        filler.highlight(page)
+    _update(run_id, fields=fl.dumps(result.fields), captcha=result.captcha, login=result.login, url=result.url,
+            message=" ".join(result.notes))
+    return result
+
+
+def analyse(offer_id: int, pw_factory=None) -> int:
+    """Ouvre le formulaire sans l'afficher, liste les champs et ce que l'agent saurait y mettre. Ne remplit rien."""
+    offer, tgt, values, files, saved = _context(offer_id)
+    run_id = _new_run(offer_id, "analyse", tgt)
+    if tgt.blocked or not tgt.url:
+        _update(run_id, state="bloquée", message=tgt.blocked or "pas de lien")
+        return run_id
+    from playwright.sync_api import sync_playwright
+
+    try:
+        with (pw_factory or sync_playwright)() as pw:
+            ctx, page = _open(pw, visible=False)
+            try:
+                res = _process(page, run_id, tgt, values, files, saved, do_fill=False)
+            finally:
+                ctx.close()
+        missing = sum(1 for f in res.fields if f.status == "manquant")
+        state = "bloquée" if res.login else "analysée"
+        _update(run_id, state=state, message=(f"{len(res.fields)} champ(s), {missing} sans réponse. " + " ".join(res.notes)).strip())
+    except Exception as exc:  # noqa: BLE001
+        log.exception("analyse impossible")
+        _update(run_id, state="erreur", message=f"{type(exc).__name__}: {exc}"[:400])
+    with db.session() as s:
+        db.log(s, "formulaire analysé", f"offre {offer_id} · {tgt.platform}")
+        s.commit()
+    return run_id
+
+
+def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, timeout_s: int | None = None, wait: bool = False) -> int:
+    """Ouvre une fenêtre visible, pré-remplit, puis attend que TU envoies. S'exécute en arrière-plan."""
+    offer, tgt, values, files, saved = _context(offer_id)
+    if tgt.blocked or not tgt.url:
+        raise ApplyError(f"Pré-remplissage impossible : {tgt.blocked or 'pas de lien de candidature'}. Utilise la fiche manuelle.")
+    if offer_id in _running and _running[offer_id].is_alive():
+        raise ApplyError("Une fenêtre est déjà ouverte pour cette offre.")
+    st = settings()
+    visible = st["fenetre_visible"] if visible is None else visible
+    timeout_s = timeout_s if timeout_s is not None else st["attente_minutes"] * 60
+    run_id = _new_run(offer_id, "remplissage", tgt)
+
+    def job():
+        from playwright.sync_api import sync_playwright
+
+        try:
+            with (pw_factory or sync_playwright)() as pw:
+                ctx, page = _open(pw, visible)
+                try:
+                    baseline = None
+                    res = _process(page, run_id, tgt, values, files, saved, do_fill=True)
+                    if res.login:
+                        _update(run_id, state="bloquée")
+                        if visible:
+                            filler.wait_for_submission(page, timeout_s=min(timeout_s, 900))
+                        return
+                    baseline = filler.confirmation(page)
+                    _update(run_id, state="à toi d'envoyer")
+                    outcome, text = filler.wait_for_submission(page, timeout_s=timeout_s, baseline=baseline)
+                    _update(run_id, state=outcome, confirmation=text)
+                    if outcome == "confirmée":
+                        with db.session() as s:
+                            o = s.get(Offer, offer_id)
+                            db.set_status(s, o, "Envoyée", f"confirmation de la plateforme : « {text[:200]} »")
+                            db.log(s, "candidature envoyée", f"offre {offer_id} · confirmée par la plateforme")
+                            s.commit()
+                finally:
+                    try:
+                        ctx.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+        except Exception as exc:  # noqa: BLE001
+            log.exception("pré-remplissage impossible")
+            _update(run_id, state="erreur", message=f"{type(exc).__name__}: {exc}"[:400])
+
+    with db.session() as s:
+        db.log(s, "pré-remplissage lancé", f"offre {offer_id} · {tgt.platform}")
+        s.commit()
+    t = threading.Thread(target=job, daemon=True)
+    _running[offer_id] = t
+    t.start()
+    if wait:
+        t.join()
+    return run_id
+
+
+def save_answers(pairs: list[tuple[str, str]]) -> int:
+    n = 0
+    with db.session() as s:
+        for q, a in pairs:
+            q, a = q.strip(), a.strip()
+            if not q or not a:
+                continue
+            existing = next((x for x in s.exec(select(SavedAnswer)) if fl.similar(x.question, q) >= 0.9), None)
+            if existing:
+                existing.answer, existing.updated_at = a, now()
+                s.add(existing)
+            else:
+                s.add(SavedAnswer(question=q, answer=a))
+            n += 1
+        db.log(s, "réponses enregistrées", f"{n} réponse(s)")
+        s.commit()
+    return n
+
+
+def last_run(offer_id: int) -> ApplicationRun | None:
+    with db.session() as s:
+        return s.exec(select(ApplicationRun).where(ApplicationRun.offer_id == offer_id).order_by(col(ApplicationRun.id).desc())).first()

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_macros.html" import score_pill, cat_badge %}
+{% block title %}Offres · Agent de stage{% endblock %}
+{% block content %}
+<div class="titlebar">
+  <h1 class="h1">Offres <span class="muted">({{ rows|length }})</span></h1>
+  <a class="btn" href="/offres/nouvelle">Ajouter une offre</a>
+</div>
+
+<form class="filters" method="get" action="/offres">
+  <label>Recherche <input type="search" name="q" value="{{ f.q }}" placeholder="titre, entreprise, ville"></label>
+  <label>Pertinence
+    <select name="cat"><option value="">Toutes sauf incompatibles</option>
+      {% for c in CATEGORIES %}<option {% if f.cat == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <label>Statut
+    <select name="statut"><option value="">Tous</option>
+      {% for s in STATUSES %}<option {% if f.statut == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+  <label>Source
+    <select name="source"><option value="">Toutes</option>
+      {% for s in all_sources %}<option {% if f.source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+  <label>Tri
+    <select name="tri">
+      <option value="score" {% if f.tri == "score" %}selected{% endif %}>Score</option>
+      <option value="date" {% if f.tri == "date" %}selected{% endif %}>Plus récentes</option>
+      <option value="maj" {% if f.tri == "maj" %}selected{% endif %}>Dernière mise à jour</option>
+    </select></label>
+  <label class="check"><input type="checkbox" name="tout" value="1" {% if f.tout %}checked{% endif %}> Inclure expirées et incompatibles</label>
+  <button class="btn" type="submit">Filtrer</button>
+</form>
+
+{% if rows %}
+<table class="table table--offers">
+  <thead><tr><th>Score</th><th>Offre</th><th>Pertinence</th><th>Statut</th><th>Vue le</th></tr></thead>
+  <tbody>
+  {% for o in rows %}
+    <tr class="{% if o.expired %}is-expired{% endif %}">
+      <td>{{ score_pill(o) }}</td>
+      <td><a class="strong" href="/offres/{{ o.id }}">{{ o.title }}</a>
+        <div class="muted small">{{ o.company or "?" }}{% if o.location %} · {{ o.location }}{% endif %} · {{ o.source }}</div></td>
+      <td>{{ cat_badge(o.category) }}</td>
+      <td>{{ o.status }}{% if o.expired %} <span class="tag">retirée</span>{% endif %}</td>
+      <td class="nowrap">{{ o.first_seen|fr_date }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Aucune offre ne correspond à ces filtres.</p>
+{% endif %}
+{% if not f.tout and not f.cat and n_incompatible %}
+<p class="muted small">{{ n_incompatible }} offre(s) incompatible(s) masquée(s). <a href="/offres?cat=Incompatible">Les voir</a></p>
+{% endif %}
+{% endblock %}
