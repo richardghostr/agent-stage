@@ -41,7 +41,7 @@ Tout tourne sur ton ordinateur. Tes données, tes clés et ton profil ne quitten
 **Récupérer le projet :**
 
 ```bash
-git clone https://github.com/<utilisateur>/<depot>.git agent-stage
+git clone https://github.com/richardghostr/agent-stage.git agent-stage
 cd agent-stage
 ```
 
