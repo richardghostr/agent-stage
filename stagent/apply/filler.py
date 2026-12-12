@@ -24,9 +24,14 @@ BLOCKED = {
     "indeed.": "Indeed interdit l'automatisation des candidatures",
     "welcometothejungle.com": "Welcome to the Jungle exige ta connexion et interdit les robots",
     "jobteaser.com": "JobTeaser exige ta connexion avec le compte de ton école",
-    "myworkdayjobs.com": "Workday exige la création d'un compte candidat",
-    "taleo.net": "Taleo exige la création d'un compte candidat",
-    "successfactors": "SuccessFactors exige la création d'un compte candidat",
+}
+
+# Sites à compte candidat : pré-remplissage dans la fenêtre de l'agent, où tu es connecté (ou te connectes).
+# Jamais d'envoi automatique : parcours en plusieurs étapes, propres à ton compte.
+ACCOUNT_SITES = {
+    "myworkdayjobs.com": "Workday", "myworkday.com": "Workday", "taleo.net": "Taleo", "successfactors": "SuccessFactors",
+    "icims.com": "iCIMS", "jobvite.com": "Jobvite", "brassring.com": "BrassRing", "csod.com": "Cornerstone",
+    "oraclecloud.com": "Oracle Recruiting", "avature.net": "Avature", "softgarden": "Softgarden",
 }
 
 # Agrégateurs : la page relaie l'annonce, le vrai formulaire est ailleurs (site de l'entreprise ou autre job board).
@@ -52,6 +57,7 @@ class Target:
     url: str | None
     platform: str
     blocked: str | None = None
+    account: str | None = None  # site à compte candidat (nom de la plateforme)
 
 
 def target(offer_url: str, apply_url: str | None, source: str) -> Target:
@@ -65,6 +71,9 @@ def target(offer_url: str, apply_url: str | None, source: str) -> Target:
     for dom, why in AGGREGATORS.items():
         if dom in host:
             return Target(url, dom.split(".")[0], why)
+    for dom, name in ACCOUNT_SITES.items():
+        if dom in host:
+            return Target(url, name, account=name)
     if "lever.co" in host:
         if not apply_url and not url.rstrip("/").endswith("/apply"):
             url = url.rstrip("/") + "/apply"
@@ -132,8 +141,18 @@ def _date_value(value: str, ftype: str) -> str:
     return f"{y}-{int(mo):02d}" if ftype == "month" else f"{y}-{int(mo):02d}-01"
 
 
-def fill(page, fields: list[Field]) -> list[Field]:
-    """Remplit les champs « rempli » et « proposé », relit chaque valeur, et ne touche à rien d'autre."""
+EMPTY_JS = """(e) => {
+  if (e.type === 'file') return !(e.files && e.files.length);
+  if (e.type === 'checkbox') return !e.checked;
+  if (e.type === 'radio') return !document.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]:checked`);
+  if (e.tagName === 'SELECT') return e.selectedIndex <= 0;
+  return !e.value;
+}"""
+
+
+def fill(page, fields: list[Field], only_empty: bool = False) -> list[Field]:
+    """Remplit les champs « rempli » et « proposé », relit chaque valeur, et ne touche à rien d'autre.
+    only_empty : ne touche pas à ce qui est déjà rempli (page suivante d'un parcours, saisie de ta part)."""
     frames = page.frames
     for f in fields:
         if f.status not in ("rempli", "proposé") or f.value is None:
@@ -141,6 +160,9 @@ def fill(page, fields: list[Field]) -> list[Field]:
         frame = frames[f.frame] if f.frame < len(frames) else page.main_frame
         loc = frame.locator(f'[data-agent-id="{f.agent_id}"]').first
         try:
+            if only_empty and not loc.evaluate(EMPTY_JS):
+                f.status, f.source = "déjà rempli", "laissé tel quel"
+                continue
             if f.type == "file":
                 loc.set_input_files(f.value)
                 ok = loc.evaluate("e => e.files && e.files.length > 0")

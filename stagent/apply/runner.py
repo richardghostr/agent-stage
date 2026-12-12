@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 
 from sqlmodel import col, select
 
 from .. import config, db, profile as prof
 from ..db import APPLIED, ApplicationRun, Document, Offer, SavedAnswer, now
-from . import answers as ans, fields as fl, filler
+from . import answers as ans, fields as fl, filler, session
 
 log = logging.getLogger("stagent.apply")
 _running: dict[int, threading.Thread] = {}
@@ -99,13 +100,27 @@ def _update(run_id: int, **kw) -> None:
 
 def _open(pw, visible: bool):
     if visible:
-        # Profil de navigateur propre à l'agent : garde tes connexions éventuelles d'une fois sur l'autre.
-        ctx = pw.chromium.launch_persistent_context(str(config.DATA_DIR / "navigateur"), headless=False, viewport=None)
+        # Navigateur de l'agent : tes connexions aux sites carrières y restent d'une fois sur l'autre.
+        ctx = session.launch_visible(pw)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         return ctx, page
-    browser = pw.chromium.launch()
-    ctx = browser.new_context()
+    ctx = session.new_headless_context(pw)  # en arrière-plan : avec tes connexions enregistrées
     return ctx, ctx.new_page()
+
+
+FIELDS_SIGNATURE_JS = """() => location.href + '|' + [...document.querySelectorAll('input, textarea, select')]
+  .filter((e) => e.type !== 'hidden' && (e.offsetParent !== null || e.type === 'file'))
+  .map((e) => (e.name || e.id || e.type) + (e.dataset.agentId ? '' : '*')).join(',')"""
+
+
+def _signature(page) -> str:
+    sig = []
+    for fr in page.frames:
+        try:
+            sig.append(fr.evaluate(FIELDS_SIGNATURE_JS))
+        except Exception:  # noqa: BLE001
+            pass
+    return " ".join(sig)
 
 
 def _process(page, run_id: int, tgt: filler.Target, values, files, saved, do_fill: bool, extra: dict | None = None,
@@ -168,7 +183,7 @@ def analyse(offer_id: int, pw_factory=None, client=None) -> int:
 
 
 def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, timeout_s: int | None = None, wait: bool = False,
-               client=None, accept_consent: bool = False) -> int:
+               client=None, accept_consent: bool = False, wait_login: bool | None = None) -> int:
     """Ouvre une fenêtre visible, pré-remplit, puis attend que TU envoies. S'exécute en arrière-plan."""
     offer, tgt, values, files, saved, extra = _context(offer_id)
     if tgt.blocked or not tgt.url:
@@ -178,26 +193,68 @@ def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, time
     st = settings()
     visible = st["fenetre_visible"] if visible is None else visible
     timeout_s = timeout_s if timeout_s is not None else st["attente_minutes"] * 60
+    wait_login = visible if wait_login is None else wait_login  # attendre ta connexion n'a de sens que si tu vois la fenêtre
     run_id = _new_run(offer_id, "remplissage", tgt)
 
     def job():
         from playwright.sync_api import sync_playwright
 
+        locked = False
         try:
+            if visible:  # le profil de l'agent ne s'ouvre qu'une fois à la fois
+                locked = session._visible_lock.acquire(timeout=3600)
+                if not locked:
+                    _update(run_id, state="erreur", message="Le navigateur de l'agent est resté ouvert : ferme-le puis relance.")
+                    return
             with (pw_factory or sync_playwright)() as pw:
                 ctx, page = _open(pw, visible)
+                saver = session.Saver(ctx) if visible else (lambda: None)
                 try:
-                    baseline = None
                     res = _process(page, run_id, tgt, values, files, saved, do_fill=True, extra=extra, client=client,
                                    accept_consent=accept_consent)
                     if res.login:
-                        _update(run_id, state="bloquée")
-                        if visible:
-                            filler.wait_for_submission(page, timeout_s=min(timeout_s, 900))
-                        return
+                        if not wait_login:
+                            _update(run_id, state="bloquée")
+                            return
+                        # Tu te connectes dans la fenêtre ; l'agent attend, puis reprend tout seul.
+                        _update(run_id, state="connexion", message="Connecte-toi dans la fenêtre de l'agent : il reprend le remplissage tout seul.")
+                        deadline = time.monotonic() + min(15 * 60, timeout_s)
+                        while time.monotonic() < deadline and not page.is_closed():
+                            page.wait_for_timeout(1500)
+                            saver()
+                            again = filler.scan(page)
+                            if not again.login and again.fields:
+                                res = _process(page, run_id, tgt, values, files, saved, do_fill=True, extra=extra, client=client,
+                                               accept_consent=accept_consent)
+                                break
+                        if res.login:
+                            _update(run_id, state="bloquée", message="Connexion non faite dans le temps imparti.")
+                            return
                     baseline = filler.confirmation(page)
                     _update(run_id, state="à toi d'envoyer")
-                    outcome, text = filler.wait_for_submission(page, timeout_s=timeout_s, baseline=baseline)
+                    last_sig = [_signature(page)]
+
+                    def tick():
+                        # Parcours en plusieurs pages (Workday…) : chaque nouvelle page est remplie à son tour,
+                        # sans toucher à ce qui est déjà saisi.
+                        saver()
+                        sig = _signature(page)
+                        if sig and sig != last_sig[0]:
+                            last_sig[0] = sig
+                            try:
+                                page.wait_for_timeout(800)
+                                nxt = filler.scan(page)
+                                if nxt.fields and not nxt.login:
+                                    fl.plan_fields(nxt.fields, values, saved, files)
+                                    if settings()["reponses_ia"]:
+                                        ans.complete(nxt.fields, extra["profile"], extra["offer"], extra["letter"], client=client,
+                                                     accept_consent=accept_consent, previous=extra.get("previous"))
+                                    filler.fill(page, nxt.fields, only_empty=True)
+                                    filler.highlight(page)
+                            except Exception:  # noqa: BLE001 - page en cours de chargement
+                                pass
+
+                    outcome, text = filler.wait_for_submission(page, timeout_s=timeout_s, baseline=baseline, on_tick=tick)
                     _update(run_id, state=outcome, confirmation=text)
                     if outcome == "confirmée":
                         with db.session() as s:
@@ -206,6 +263,8 @@ def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, time
                             db.log(s, "candidature envoyée", f"offre {offer_id} · confirmée par la plateforme")
                             s.commit()
                 finally:
+                    if visible:
+                        session.save(ctx)
                     try:
                         ctx.close()
                     except Exception:  # noqa: BLE001
@@ -213,6 +272,9 @@ def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, time
         except Exception as exc:  # noqa: BLE001
             log.exception("pré-remplissage impossible")
             _update(run_id, state="erreur", message=f"{type(exc).__name__}: {exc}"[:400])
+        finally:
+            if locked:
+                session._visible_lock.release()
 
     with db.session() as s:
         db.log(s, "pré-remplissage lancé", f"offre {offer_id} · {tgt.platform}")
@@ -323,6 +385,8 @@ def submit(offer_id: int, pw_factory=None, client=None, accept_consent: bool = F
     offer, tgt, values, files, saved, extra = _context(offer_id)
     if tgt.blocked or not tgt.url:
         return "bloquée", tgt.blocked or "pas de lien de candidature"
+    if tgt.account:
+        return "à finir toi-même", f"site à compte ({tgt.account}) : pré-remplissage dans la fenêtre de l'agent, tu termines"
     if edited:
         extra["previous"] = {**extra.get("previous", {}), **edited}
     run_id = _new_run(offer_id, "envoi auto", tgt)

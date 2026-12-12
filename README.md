@@ -203,6 +203,13 @@ Rien n'est envoyé sur Internet : le modèle tourne sur ta machine.
 
 Les réponses rédigées n'utilisent que ton profil et ta lettre ; elles passent le même contrôle anti-invention que la lettre. Sans IA, les questions ouvertes reçoivent une réponse tirée de ton projet le plus proche de l'offre ou de ta lettre ; les champs courts sans réponse te sont laissés.
 
+**Sites à compte candidat** (Workday, Taleo, SuccessFactors, iCIMS, espaces candidats d'entreprises) :
+- page **Sources** > **Mes espaces candidats** > **Ouvrir le navigateur de l'agent** : connecte-toi une fois à chaque site, puis ferme la fenêtre. Les connexions sont gardées dans `data/` ;
+- ensuite, « Ouvrir et pré-remplir » (ou la candidature express) arrive déjà connecté, remplit l'étape affichée, puis **chaque étape suivante** quand tu cliques sur « Suivant ». Tu relis et tu envoies ;
+- si une page de connexion apparaît, connecte-toi dans la fenêtre : l'agent attend et reprend tout seul ;
+- ces sites ne sont jamais envoyés automatiquement (parcours propres à ton compte) ;
+- le navigateur de l'agent est séparé de ton Chrome : il n'a pas accès à ton compte Google principal. « Se connecter avec Google » peut y être refusé par Google ; utilise alors l'e-mail et le mot de passe du site.
+
 **Sur téléphone ou en application** : l'interface s'adapte au mobile (barre d'onglets en bas). Dans Chrome ou Edge, menu > **Installer l'application** ouvre l'agent dans sa propre fenêtre, comme un logiciel.
 
 **Commandes utiles** (dans le dossier, environnement activé) :
@@ -259,7 +266,7 @@ Une information absente de l'annonce compte pour moitié et apparaît comme « n
 - deviner une gratification ou une autorisation de travail : ces réponses viennent de ton profil ;
 - toucher à un CAPTCHA (ces formulaires s'ouvrent pré-remplis, tu cliques) ;
 - envoyer en rafale : une candidature à la fois, une pause entre deux, un plafond par jour ;
-- se connecter à ta place ;
+- se connecter à ta place, ni lire tes mots de passe (tu te connectes toi-même dans sa fenêtre) ;
 - visiter LinkedIn, Indeed, Welcome to the Jungle ou JobTeaser : seules tes alertes e-mail sont lues ;
 - envoyer tes données ailleurs que sur ton ordinateur. Les seules connexions sortantes sont les sources que tu actives, Gmail et les formulaires que tu ouvres.
 

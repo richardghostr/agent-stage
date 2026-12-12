@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Espace candidat – exemple</title></head>
+<body>
+<!-- Site carrière fictif à compte : page de connexion, puis formulaire en deux étapes. -->
+<div id="app"></div>
+<script>
+  const app = document.getElementById('app');
+  const step2 = () => {
+    app.innerHTML = `<form id="f2" onsubmit="event.preventDefault(); document.body.innerHTML='<h1>Merci pour votre candidature !</h1>';">
+      <h2>Étape 2 sur 2</h2>
+      <label for="why">Pourquoi nous rejoindre ? *</label><textarea id="why" required></textarea>
+      <label for="cv">CV *</label><input id="cv" type="file" required>
+      <button type="submit">Envoyer ma candidature</button></form>`;
+    // L'utilisateur relit puis envoie, une fois que l'agent a tout rempli (simulation).
+    if (location.hash.includes('utilisateur-envoie')) { const t = setInterval(() => {
+      const w = document.getElementById('why'), c = document.getElementById('cv');
+      if (w && w.value && c && c.files.length) { clearInterval(t); document.getElementById('f2').requestSubmit(); } }, 500); }
+  };
+  const step1 = () => {
+    app.innerHTML = `<form id="f1" onsubmit="event.preventDefault(); step2();">
+      <h2>Étape 1 sur 2</h2>
+      <label for="fn">Prénom *</label><input id="fn" required>
+      <label for="em">E-mail *</label><input id="em" type="email" required>
+      <button type="submit">Suivant</button></form>`;
+    if (location.hash.includes('utilisateur-envoie')) { const t = setInterval(() => {
+      const f = document.getElementById('fn');
+      if (f && f.value) { clearInterval(t); document.getElementById('f1').requestSubmit(); } }, 500); }
+  };
+  const login = () => {
+    app.innerHTML = `<form id="lg" onsubmit="event.preventDefault(); localStorage.setItem('connecte', '1'); step1();">
+      <h2>Connexion</h2><label for="u">E-mail</label><input id="u"><label for="p">Mot de passe</label><input id="p" type="password">
+      <button type="submit">Se connecter</button></form>`;
+    // L'utilisateur se connecte lui-même au bout de 2 s (simulation).
+    if (location.hash.includes('utilisateur-envoie')) setTimeout(() => document.getElementById('lg').requestSubmit(), 2000);
+  };
+  localStorage.getItem('connecte') ? step1() : login();
+</script>
+</body></html>

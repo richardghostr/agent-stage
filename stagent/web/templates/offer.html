@@ -146,6 +146,8 @@
       <button class="btn" type="submit">Utiliser ce lien</button>
     </form>
   {% else %}
+    {% if send.target.account %}<p class="notice">Site à compte {{ send.target.account }} : l'agent ouvre sa fenêtre, où tu es déjà connecté si tu l'as fait une fois
+      (<a href="/sources#connexions">Mes espaces candidats</a>). Sinon, connecte-toi dans la fenêtre : il reprend tout seul, puis remplit chaque étape.</p>{% endif %}
     <p class="small">L'agent ouvre le formulaire dans une fenêtre visible, le remplit avec ton profil, joint le CV et la lettre, puis <b>s'arrête avant le bouton d'envoi</b>.
       Il ne touche ni aux CAPTCHA, ni aux cases de consentement. Quand tu envoies, il détecte la confirmation et met à jour le statut.</p>
     <div class="row">

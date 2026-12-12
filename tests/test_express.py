@@ -133,3 +133,34 @@ def test_paste_real_apply_link(workspace):
         assert s.get(Offer, oid).apply_url == "https://jobs.lever.co/acme/abc"
     from stagent.apply import filler
     assert filler.target("https://www.adzuna.fr/land/ad/1", "https://jobs.lever.co/acme/abc", "adzuna").blocked is None
+
+
+def test_account_site_waits_for_login_then_fills_every_step(workspace):
+    """Connexion faite par l'utilisateur, puis l'agent remplit l'étape 1, puis l'étape 2 (sans toucher à l'envoi)."""
+    oid = ready_offer("form_compte.html")
+    with db.session() as s:
+        o = s.get(Offer, oid)
+        o.apply_url = o.url + "#utilisateur-envoie"
+        s.add(o)
+        s.commit()
+    run_id = runner.start_fill(oid, visible=False, timeout_s=25, wait=True, client=FakeLLM())
+    with db.session() as s:
+        run = s.get(ApplicationRun, run_id)
+    # En arrière-plan, une page de connexion arrête tout : on ne se connecte jamais à ta place.
+    assert run.state == "bloquée"
+    # Fenêtre de l'agent (simulée) : il attend que TU te connectes, remplit l'étape 1, puis l'étape 2 ; tu envoies.
+    run_id = runner.start_fill(oid, visible=False, wait_login=True, timeout_s=30, wait=True, client=FakeLLM())
+    with db.session() as s:
+        run = s.get(ApplicationRun, run_id)
+        assert run.state == "confirmée", (run.state, run.message)
+        assert "Merci pour votre candidature" in run.confirmation
+        assert s.get(Offer, oid).status == "Envoyée"
+
+
+def test_session_summary_lists_sites(workspace):
+    from stagent.apply import session
+    session.state_file().parent.mkdir(parents=True, exist_ok=True)
+    session.state_file().write_text(json.dumps({"cookies": [{"domain": ".acme.wd3.myworkdayjobs.com"}, {"domain": "careers.exemple.fr"},
+                                                            {"domain": ".google-analytics.com"}], "origins": []}), encoding="utf-8")
+    s = session.summary()
+    assert s["exists"] and s["sites"] == ["exemple.fr", "myworkdayjobs.com"]

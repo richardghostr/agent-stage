@@ -20,7 +20,7 @@ from sqlmodel import col, func, select
 from .. import batch, config, db, llm, notify, pipeline, profile as prof, scheduler, sources
 from ..db import APPLIED, CATEGORIES, PREPARING, STATUSES, ActionLog, ApplicationRun, Document, Offer, SourceRun, StatusEvent
 from .. import profile_form as pf
-from ..apply import email_draft, express, filler, runner
+from ..apply import email_draft, express, filler, runner, session as browser_session
 from ..docgen import package
 from ..scoring import WEIGHTS
 from ..skills import FAMILY_LABELS
@@ -764,7 +764,18 @@ def register(app: FastAPI) -> None:
         suggestions = [n for n in COMPANY_SUGGESTIONS if fold(n) not in followed_names]
         return render(request, "sources.html", cfg=cfg, last=last_by_ref, secrets=secrets, ia=llm.Ollama().status(),
                       ia_cfg=llm.settings(), found=found, searched=searched or [], followed=followed, suggestions=suggestions,
-                      platforms=ats.PLATFORM_LABELS, auto_q=aggregators.auto_queries())
+                      platforms=ats.PLATFORM_LABELS, auto_q=aggregators.auto_queries(),
+                      sess=browser_session.summary(), sess_open=browser_session.is_open())
+
+    @app.post("/navigateur/ouvrir")
+    def open_agent_browser(url: str = Form("")):
+        url = url.strip()
+        if url and not re.match(r"https?://", url):
+            return back("/sources#connexions", "Colle une adresse complète (https://…).", "err")
+        if not browser_session.open_for_login(url or None):
+            return back("/sources#connexions", "Le navigateur de l'agent est déjà ouvert sur ton ordinateur.", "info")
+        return back("/sources#connexions", "Le navigateur de l'agent s'ouvre sur ton ordinateur. Connecte-toi à tes espaces candidats, "
+                                            "puis ferme la fenêtre : tes connexions sont gardées.")
 
     @app.post("/sources/chercher", response_class=HTMLResponse)
     def sources_search(request: Request, noms: str = Form(...)):

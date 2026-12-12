@@ -48,7 +48,8 @@ def test_targets_and_blocked_platforms():
     assert filler.target("https://jobs.ashbyhq.com/acme/abc", None, "ashby").url.endswith("/application")
     t = filler.target("https://www.linkedin.com/jobs/view/1/", None, "alerte-linkedin")
     assert t.blocked and "LinkedIn" in t.blocked
-    assert filler.target("https://acme.wd3.myworkdayjobs.com/x", None, "manuel").blocked
+    wd = filler.target("https://acme.wd3.myworkdayjobs.com/x", None, "manuel")
+    assert not wd.blocked and wd.account == "Workday"  # site à compte : pré-remplissage dans la fenêtre, jamais d'envoi auto
 
 
 def test_classification_fr_en():

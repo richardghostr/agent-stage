@@ -107,9 +107,14 @@ def review_item(oid: int) -> dict:
     tgt = filler.target(o.url, o.apply_url, o.source)
     if tgt.blocked or not tgt.url:
         why = [tgt.blocked or "pas de lien de candidature"]
+    elif tgt.account:
+        why = [f"site à compte {tgt.account} : la fenêtre de l'agent s'ouvre pré-remplie, connecte-toi si besoin et termine"] + \
+              [w for w in why if w.startswith(("CAPTCHA", "connexion"))]
+    # « Semi » : l'agent pré-remplit dans sa fenêtre, tu finis (CAPTCHA, connexion, site à compte).
+    semi_only = ("CAPTCHA", "connexion", "site à compte")
     return {"offer": o, "run": run, "fields": fields, "blockers": why, "target": tgt, "docs": docs,
             "proposed": [f for f in fields if f.get("status") == "proposé" and f.get("type") not in ("select", "radio")],
-            "auto": not why, "semi": bool(why) and all("CAPTCHA" in w for w in why)}
+            "auto": not why, "semi": bool(why) and not tgt.blocked and all(w.startswith(semi_only) for w in why)}
 
 
 def review() -> list[dict]:
@@ -135,23 +140,29 @@ def start_send(oids: list[int], edited: dict[int, dict[str, str]], accept_consen
 
     def job():
         try:
-            for i, oid in enumerate(oids):
+            items = [review_item(oid) for oid in oids]
+            items.sort(key=lambda it: it["semi"])  # d'abord les envois automatiques, puis les fenêtres à finir
+            for i, item in enumerate(items):
                 if state["stop"]:
                     break
-                item = review_item(oid)
                 o = item["offer"]
+                oid = o.id
                 state["current"] = f"{o.title} · {o.company or '?'}"
                 res = {"id": oid, "title": o.title, "company": o.company}
                 if item["semi"]:
-                    runner.start_fill(oid, client=client, accept_consent=accept_consent, pw_factory=pw_factory)
-                    res["etat"], res["message"] = "fenêtre ouverte", "pré-remplie avec CAPTCHA : clique toi-même sur « Envoyer »"
+                    # Une fenêtre à la fois : l'agent attend que tu envoies (ou fermes) avant d'ouvrir la suivante.
+                    state["current"] += " : fenêtre ouverte, à toi de finir"
+                    run_id = runner.start_fill(oid, client=client, accept_consent=accept_consent, pw_factory=pw_factory, wait=True)
+                    with db.session() as s:
+                        run = s.get(ApplicationRun, run_id)
+                        res["etat"], res["message"] = run.state, run.message or run.confirmation
                 else:
                     etat, msg = runner.submit(oid, pw_factory=pw_factory, client=client, accept_consent=accept_consent,
                                               edited=edited.get(oid))
                     res["etat"], res["message"] = etat, msg
                 state["results"].append(res)
                 state["done"] += 1
-                if i < len(oids) - 1 and pause_s:
+                if i < len(items) - 1 and pause_s and not item["semi"]:
                     for _ in range(pause_s):  # rythme humain : pas de rafale vers les plateformes
                         if state["stop"]:
                             break

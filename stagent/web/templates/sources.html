@@ -106,6 +106,22 @@
   <p class="muted small">« Tester » interroge la source sans rien enregistrer. Les clés restent dans le fichier .env, jamais dans la base.</p>
 </section>
 
+<section class="panel" id="connexions">
+  <header class="panel__head"><h2>Mes espaces candidats</h2>
+    <span class="muted small">{% if sess.exists %}connexions enregistrées le {{ sess.updated|fr_datetime }}{% else %}aucune connexion enregistrée{% endif %}</span></header>
+  <p>Pour les sites où il faut un compte (Workday, Taleo, SuccessFactors, sites carrières d'entreprises…), connecte-toi une fois
+    dans <b>le navigateur de l'agent</b>. Ensuite, l'agent y arrive déjà connecté : il remplit chaque étape du formulaire,
+    et tu n'as plus qu'à envoyer. Si une page de connexion apparaît pendant un pré-remplissage, connecte-toi dans la fenêtre : il reprend tout seul.</p>
+  <form method="post" action="/navigateur/ouvrir" class="row row--end">
+    <label class="grow">Site où te connecter (facultatif) <input name="url" type="url" placeholder="https://entreprise.wd3.myworkdayjobs.com/…"></label>
+    <button class="btn btn--primary" type="submit" {% if sess_open %}disabled{% endif %}>{{ "Navigateur ouvert" if sess_open else "Ouvrir le navigateur de l'agent" }}</button>
+  </form>
+  {% if sess.sites %}<p class="small muted">Sites avec une connexion enregistrée : {{ sess.sites[:30]|join(", ") }}{% if sess.sites|length > 30 %}…{% endif %}</p>{% endif %}
+  <p class="small muted">C'est un navigateur séparé de ton Chrome habituel : l'agent n'a pas accès à ton compte Google principal ni à tes mots de passe.
+    « Se connecter avec Google » peut y être refusé par Google ; dans ce cas, utilise l'e-mail et le mot de passe du site
+    (ou « mot de passe oublié » pour en créer un). Les connexions sont gardées dans <code>data/</code>, jamais publiées.</p>
+</section>
+
 <section class="panel">
   <header class="panel__head"><h2>IA locale (lecture des CV, rédaction des lettres)</h2></header>
   <p>{% if ia[0] %}<span class="ok">prête</span>{% else %}<span class="err">indisponible</span>{% endif %} : {{ ia[1] }}</p>
