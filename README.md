@@ -119,6 +119,7 @@ Chaque modification renote automatiquement toutes les offres.
 Beaucoup d'entreprises publient leurs offres sur Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee ou Personio, qui ont des API ou des flux publics.
 
 - **Le plus simple** : page **Sources** > **Suivre des entreprises**. Tape des noms (« Doctolib, Qonto, Back Market »), l'agent essaie les 7 plateformes et te montre celles qui répondent, avec le nombre d'offres et de stages. Coche, puis **Suivre la sélection**. Des idées d'entreprises sont proposées en un clic.
+- **Une longue liste** (« Importer une longue liste d'entreprises ») : colle-la telle quelle, une entreprise par ligne avec ou sans son site (« Sanofi : sanofi.com/fr/carrieres »). L'agent vérifie chaque entreprise sur les 7 plateformes (quelques minutes) et suit directement les pages fiables (nom identique ou offres en France). Les pages incertaines te sont proposées ; les entreprises sans page lisible (Workday, sites maison) vont dans « À surveiller », avec le lien de leur site.
 - Ou colle l'adresse de la page carrière (lien « Ajouter avec l'adresse »).
 
 L'agent ne garde que les offres de stage ou d'alternance, avec leur description complète, et repère celles qui sont retirées. Toutes les sources sont interrogées **en même temps**, avec une pause polie entre deux requêtes vers un même site.

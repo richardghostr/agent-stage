@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlmodel import col, func, select
 
-from .. import batch, config, db, llm, notify, pipeline, profile as prof, scheduler, sources
+from .. import batch, companies, config, db, llm, notify, pipeline, profile as prof, scheduler, sources
 from ..db import APPLIED, CATEGORIES, PREPARING, STATUSES, ActionLog, ApplicationRun, Document, Offer, SourceRun, StatusEvent
 from .. import profile_form as pf
 from ..apply import email_draft, express, filler, runner, session as browser_session
@@ -282,7 +282,8 @@ def register(app: FastAPI) -> None:
         p = dict(pipeline.progress)
         return JSONResponse({"running": _collect_state["running"], "collecte": p,
                              "lot": {k: v for k, v in batch.state.items() if k != "stop"},
-                             "express": {k: v for k, v in express.state.items() if k != "stop"}})
+                             "express": {k: v for k, v in express.state.items() if k != "stop"},
+                             "import": {k: companies.state[k] for k in ("running", "total", "done", "current")}})
 
     # ---------- Candidature express ----------
     @app.post("/express/preparer")
@@ -765,7 +766,23 @@ def register(app: FastAPI) -> None:
         return render(request, "sources.html", cfg=cfg, last=last_by_ref, secrets=secrets, ia=llm.Ollama().status(),
                       ia_cfg=llm.settings(), found=found, searched=searched or [], followed=followed, suggestions=suggestions,
                       platforms=ats.PLATFORM_LABELS, auto_q=aggregators.auto_queries(),
-                      sess=browser_session.summary(), sess_open=browser_session.is_open())
+                      sess=browser_session.summary(), sess_open=browser_session.is_open(), imp=companies.state)
+
+    @app.post("/sources/importer")
+    def sources_import(liste: str = Form(...), suivre: str = Form("")):
+        n = companies.start(liste, auto_follow=bool(suivre))
+        if not n:
+            msg = "Un import est déjà en cours." if companies.state["running"] else "Aucune entreprise reconnue dans le texte."
+            return back("/sources", msg, "info")
+        return back("/sources#import", f"Import de {n} entreprise(s) lancé : l'agent cherche leurs pages carrières "
+                                       "(quelques minutes). Les résultats s'affichent ici.", "info")
+
+    @app.post("/sources/surveiller/retirer")
+    def sources_unwatch(nom: str = Form(...)):
+        cfg = sources.configured()
+        cfg["a_surveiller"] = [w for w in cfg.get("a_surveiller") or [] if w.get("entreprise") != nom]
+        config.write_yaml(config.SOURCES_FILE, cfg, config.header_of(config.SOURCES_FILE))
+        return back("/sources#surveiller", f"{nom} retirée de la liste.")
 
     @app.post("/navigateur/ouvrir")
     def open_agent_browser(url: str = Form("")):

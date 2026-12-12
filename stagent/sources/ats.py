@@ -267,53 +267,133 @@ def slug_candidates(name: str) -> list[str]:
     return out[:4]
 
 
+FR_RE = re.compile(r"\b(france|paris|lyon|marseille|toulouse|lille|nantes|bordeaux|rennes|grenoble|nice|montpellier|strasbourg|"
+                   r"sophia|la defense|la défense|issy|boulogne|saint-denis|neuilly|courbevoie|puteaux|massy|palaiseau|saclay|ile-de-france|île-de-france)\b", re.I)
+
+
 def _probe(http: Http, platform: str, slug: str) -> dict | None:
-    """Une page répond-elle ? Renvoie le nombre d'offres (toutes) et de stages."""
+    """Une page répond-elle ? Nombre d'offres, de stages, d'offres en France, et nom affiché par la plateforme."""
+    name = None
     try:
         if platform == "greenhouse":
             jobs = http.get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs").get("jobs", [])
-            titles = [j.get("title", "") for j in jobs]
+            rows = [(j.get("title", ""), (j.get("location") or {}).get("name") or "") for j in jobs]
+            if rows:
+                try:
+                    name = http.get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}").get("name")
+                except SourceError:
+                    pass
         elif platform == "lever":
             data = http.get_json(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"})
             if not isinstance(data, list):
                 return None
-            titles = [j.get("text", "") + " " + str((j.get("categories") or {}).get("commitment") or "") for j in data]
+            rows = [(j.get("text", "") + " " + str((j.get("categories") or {}).get("commitment") or ""),
+                     str((j.get("categories") or {}).get("location") or "")) for j in data]
         elif platform == "ashby":
-            titles = [j.get("title", "") + " " + str(j.get("employmentType") or "")
-                      for j in http.get_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}").get("jobs", [])]
+            rows = [(j.get("title", "") + " " + str(j.get("employmentType") or ""), str(j.get("location") or ""))
+                    for j in http.get_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}").get("jobs", [])]
         elif platform == "smartrecruiters":
             data = http.get_json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings", params={"limit": 100})
             if not data.get("totalFound"):
                 return None
-            titles = [j.get("name", "") + " " + str((j.get("typeOfEmployment") or {}).get("label") or "") for j in data.get("content", [])]
+            content = data.get("content", [])
+            rows = [(j.get("name", "") + " " + str((j.get("typeOfEmployment") or {}).get("label") or ""),
+                     " ".join(str(v) for v in (j.get("location") or {}).values() if isinstance(v, str))) for j in content]
+            name = next(((j.get("company") or {}).get("name") for j in content if (j.get("company") or {}).get("name")), None)
         elif platform == "workable":
-            titles = [j.get("title", "") + " " + str(j.get("employment_type") or "")
-                      for j in http.get_json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").get("jobs", [])]
+            data = http.get_json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
+            name = data.get("name")
+            rows = [(j.get("title", "") + " " + str(j.get("employment_type") or ""), f"{j.get('city') or ''} {j.get('country') or ''}")
+                    for j in data.get("jobs", [])]
         elif platform == "recruitee":
-            titles = [j.get("title", "") + " " + str(j.get("employment_type_code") or "")
-                      for j in http.get_json(f"https://{slug}.recruitee.com/api/offers/").get("offers", [])]
+            offers = http.get_json(f"https://{slug}.recruitee.com/api/offers/").get("offers", [])
+            rows = [(j.get("title", "") + " " + str(j.get("employment_type_code") or ""), f"{j.get('city') or ''} {j.get('country') or ''}")
+                    for j in offers]
+            name = next((j.get("company_name") for j in offers if j.get("company_name")), None)
         elif platform == "personio":
             root = ET.fromstring(http.get_text(f"https://{slug}.jobs.personio.de/xml"))
-            titles = [(p.findtext("name") or "") + " " + (p.findtext("employmentType") or "") for p in root.iter("position")]
+            rows = [((p.findtext("name") or "") + " " + (p.findtext("employmentType") or ""), p.findtext("office") or "")
+                    for p in root.iter("position")]
         else:
             return None
     except (SourceError, ET.ParseError, ValueError, AttributeError):
         return None
-    return {"total": len(titles), "stages": sum(1 for t in titles if looks_like_internship(t))}
+    return {"total": len(rows), "stages": sum(1 for t, _ in rows if looks_like_internship(t)),
+            "fr": sum(1 for _, loc in rows if FR_RE.search(loc or "")), "nom_affiche": name}
 
 
-def discover(http: Http, name: str, platforms: list[str] | None = None) -> list[dict]:
-    """Essaie les identifiants plausibles sur chaque plateforme, en parallèle (un site à la fois chacun)."""
+def _fold(t: str) -> str:
+    import unicodedata
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower())
+
+
+def trustworthy(found: dict, name: str) -> bool:
+    """Pour un ajout automatique : le nom affiché par la plateforme correspond, ou à défaut des offres en France
+    (évite de suivre une homonyme étrangère qui aurait le même identifiant)."""
+    if found.get("nom_affiche"):
+        a, b = _fold(found["nom_affiche"]), _fold(name)
+        return bool(a and b and (a in b or b in a or a[:6] == b[:6]))
+    return found.get("fr", 0) > 0
+
+
+def domain_slugs(url: str | None) -> list[str]:
+    """Identifiants plausibles tirés de l'adresse du site carrière : « careers.doctolib.com » -> doctolib."""
+    if not url:
+        return []
+    host = re.sub(r"^https?://", "", url.strip().lower()).split("/")[0]
+    parts = [p for p in host.split(".") if p not in ("www", "group", "groupe", "careers", "career", "jobs", "job", "emploi", "recrutement",
+                                                     "talents", "apply", "com", "fr", "co", "io", "ai", "org", "net", "eu")]
+    out = []
+    for p in parts:
+        for c in (p, re.sub(r"(jobs|careers|carrieres)$", "", p)):
+            if c and len(c) > 2 and c not in out:
+                out.append(c)
+    return out[:2]
+
+
+def discover(http: Http, name: str, platforms: list[str] | None = None, url: str | None = None) -> list[dict]:
+    """Essaie les identifiants plausibles sur chaque plateforme, en parallèle (un site à la fois chacun).
+    Si l'adresse donnée est déjà une page d'ATS connue, elle est vérifiée directement."""
+    direct = detect(url) if url else None
+    if direct:
+        res = _probe(http, *direct)
+        return [{"plateforme": direct[0], "id": direct[1], "entreprise": name.strip(), "direct": True, **res}] if res else []
     platforms = platforms or list(FETCHERS)
-    tries = [(p, s) for p in platforms for s in slug_candidates(name)]
+    slugs = list(dict.fromkeys(slug_candidates(name) + domain_slugs(url)))[:5]
+    tries = [(p, s) for p in platforms for s in slugs]
     found: list[dict] = []
     with ThreadPoolExecutor(max_workers=min(8, len(tries) or 1)) as pool:
         for (p, s), res in zip(tries, pool.map(lambda t: _probe(http, *t), tries)):
             if res is not None and res["total"] > 0:
                 found.append({"plateforme": p, "id": s, "entreprise": name.strip(), **res})
-    # une seule entrée par plateforme : celle qui a le plus d'offres
     best: dict[str, dict] = {}
     for f in found:
         if f["plateforme"] not in best or f["total"] > best[f["plateforme"]]["total"]:
             best[f["plateforme"]] = f
-    return sorted(best.values(), key=lambda f: (-f["stages"], -f["total"]))
+    return sorted(best.values(), key=lambda f: (-trustworthy(f, name), -f["stages"], -f["total"]))
+
+
+def parse_company_list(text: str) -> list[tuple[str, str | None]]:
+    """« Nom : site » par ligne (les titres de rubrique sans « : » sont ignorés), ou des noms séparés par des virgules."""
+    lines = [l.strip(" -•*\t") for l in text.splitlines() if l.strip()]
+    with_sep = [l for l in lines if re.search(r"\s:\s|\s:$", l)]
+    out: list[tuple[str, str | None]] = []
+    if with_sep:
+        for l in with_sep:
+            name, _, rest = l.partition(" :")
+            site = re.split(r"\s|\(", rest.strip())[0] if rest.strip() else ""
+            if site and "." in site:
+                site = site if site.startswith("http") else "https://" + site
+            else:
+                site = None
+            name = re.sub(r"\s*\(.*?\)\s*", " ", name).strip()  # « QuantumBlack (McKinsey) » -> QuantumBlack
+            if name:
+                out.append((name, site))
+    else:
+        out = [(n.strip(), None) for n in re.split(r"[\n,;]", text) if n.strip()]
+    seen, uniq = set(), []
+    for n, u in out:
+        if n.lower() not in seen:
+            seen.add(n.lower())
+            uniq.append((n, u))
+    return uniq

@@ -42,7 +42,7 @@
       return;
     }
     wasRunning = running;
-    const lot = (s.express && s.express.running) ? s.express : (s.lot || {});
+    const lot = (s.express && s.express.running) ? s.express : (s.import && s.import.running) ? s.import : (s.lot || {});
     if (batchBox && lot.running) {
       const p = batchBox.querySelector('[data-batch-progress]');
       if (p) p.textContent = `${lot.done}/${lot.total}`;

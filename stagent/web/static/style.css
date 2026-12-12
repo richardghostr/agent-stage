@@ -453,3 +453,7 @@ textarea.code { font-family: var(--mono); font-size: .82rem; line-height: 1.5; w
 @media (max-width: 700px) { .xitem__meta, .xitem__docs, .xitem__answers { margin-left: 0; } .xbar { bottom: 74px; } }
 .xlink { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; font-size: .86rem; }
 .xlink input { flex: 1 1 260px; padding: 5px 9px; font-size: .86rem; }
+.importres { margin-top: 14px; display: grid; gap: 8px; }
+.importres p { margin: 0; }
+.watch { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 18px; }
+.watch li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--rule-soft); font-size: .92rem; }

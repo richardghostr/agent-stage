@@ -223,3 +223,31 @@ def test_dashboard_links_show_same_offers_as_counts(workspace, monkeypatch):
         assert "Stage Data 2" in r.text
         home = c.get("/").text
         assert "/offres?statut=preparees" in home and "/offres?statut=envoyees" in home
+
+
+def test_company_list_import(workspace):
+    from stagent import companies
+    text = """Tech
+
+Acme : careers.acme.fr
+Globex : globex.com (rubrique Carrières)
+Hugging Face : apply.workable.com/huggingface
+Initech : initech.fr
+"""
+    lever_us = [dict(LEVER[0], categories={"commitment": "Internship", "location": "Austin, TX"})]
+    workable = {"name": "Hugging Face", "jobs": [{"title": "ML Intern", "city": "Paris", "country": "France", "shortcode": "X"}]}
+    http = mock_http({"https://boards-api.greenhouse.io/v1/boards/acme": GREENHOUSE,
+                      "https://api.lever.co/v0/postings/globex": lever_us,
+                      "https://apply.workable.com/api/v1/widget/accounts/huggingface": workable})
+    assert companies.start(text, auto_follow=True, http=http, wait=True, workers=2) == 4
+    st = companies.state
+    assert {f["nom"] for f in st["followed"]} == {"Acme", "Hugging Face"}
+    assert [r["nom"] for r in st["review"]] == ["Globex"]  # homonyme possible : offres hors de France, à vérifier
+    assert [w["nom"] for w in st["watch"]] == ["Initech"]
+    cfg = sources.configured()
+    refs = {f"{b['plateforme']}:{b['id']}" for b in cfg["pages_carrieres"]}
+    assert {"greenhouse:acme", "workable:huggingface"} <= refs and "lever:globex" not in refs
+    assert cfg["a_surveiller"] == [{"entreprise": "Initech", "site": "https://initech.fr"}]
+    with client() as c:
+        page = c.get("/sources").text
+        assert "À surveiller" in page and "Initech" in page and "Globex" in page

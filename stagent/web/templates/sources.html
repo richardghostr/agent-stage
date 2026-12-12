@@ -56,6 +56,42 @@
   </div>
   {% endif %}
 
+  <details class="byurl" id="import" {% if imp.running or imp.followed or imp.review or imp.watch %}open{% endif %}>
+    <summary>Importer une longue liste d'entreprises</summary>
+    {% if imp.running %}
+      <div data-batch><p><b>Import en cours</b> : <span data-batch-progress>{{ imp.done }}/{{ imp.total }}</span> entreprises vérifiées</p>
+        <p class="muted small" data-batch-current>{{ imp.current }}</p></div>
+    {% else %}
+    <form method="post" action="/sources/importer" class="stack">
+      <label>Une entreprise par ligne, avec ou sans son site (« BNP Paribas : group.bnpparibas/emploi-carriere »). Les titres de rubrique sont ignorés.
+        <textarea name="liste" rows="8" required placeholder="Doctolib : careers.doctolib.com&#10;Hugging Face : apply.workable.com/huggingface&#10;Sanofi : sanofi.com/fr/carrieres"></textarea></label>
+      <label class="check"><input type="checkbox" name="suivre" value="1" checked> Suivre directement les pages trouvées et fiables (nom identique ou offres en France)</label>
+      <button class="btn btn--primary" type="submit">Importer et chercher</button>
+    </form>
+    {% endif %}
+    {% if not imp.running and (imp.followed or imp.review or imp.watch) %}
+      <div class="importres">
+        <p><b>{{ imp.followed|length }}</b> suivie{{ "s" if imp.followed|length > 1 }}, <b>{{ imp.review|length }}</b> à vérifier, <b>{{ imp.watch|length }}</b> sans page lisible (ajoutées « à surveiller »).</p>
+        {% if imp.followed %}<p class="small">Suivies : {% for f in imp.followed %}{{ f.nom }} <span class="muted">({{ platforms[f.plateforme] }}, {{ f.stages }} stage{{ "s" if f.stages > 1 }})</span>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+        {% if imp.review %}
+        <form method="post" action="/sources/suivre" class="found">
+          <p class="small muted">Pages trouvées mais incertaines (identifiant qui pourrait appartenir à une autre entreprise) : vérifie avant de suivre.</p>
+          {% for r in imp.review %}
+            <div class="found__co"><strong>{{ r.nom }}</strong>
+              {% for pg in r.pages %}
+              <label class="found__page"><input type="checkbox" name="page" value="{{ pg.plateforme }}|{{ pg.id }}|{{ r.nom }}">
+                <span>{{ platforms[pg.plateforme] }} <span class="muted">({{ pg.id }}{% if pg.nom_affiche %}, affichée « {{ pg.nom_affiche }} »{% endif %})</span></span>
+                <span class="found__n">{{ pg.total }} offre{{ "s" if pg.total > 1 }}, {{ pg.fr }} en France</span></label>
+              {% endfor %}
+            </div>
+          {% endfor %}
+          <button class="btn" type="submit">Suivre la sélection</button>
+        </form>
+        {% endif %}
+      </div>
+    {% endif %}
+  </details>
+
   <details class="byurl">
     <summary>Ajouter avec l'adresse de la page carrière</summary>
     <form method="post" action="/sources/ajouter" class="row row--end">
@@ -85,6 +121,20 @@
   </table>
   {% else %}<p class="empty">Aucune entreprise suivie. Commence par en chercher quelques-unes ci-dessus.</p>{% endif %}
 </section>
+
+{% if cfg.a_surveiller %}
+<section class="panel" id="surveiller">
+  <header class="panel__head"><h2>À surveiller <span class="muted">({{ cfg.a_surveiller|length }})</span></h2>
+    <span class="muted small">sites carrières que l'agent ne sait pas lire (Workday, SuccessFactors, sites maison…)</span></header>
+  <p class="small muted">Leurs offres arrivent par Adzuna, France Travail et tes alertes e-mail. Sur leur site, une offre intéressante s'ajoute en un clic avec le favori « Envoyer à l'agent ».</p>
+  <ul class="watch">
+    {% for w in cfg.a_surveiller %}
+    <li>{% if w.site %}<a href="{{ w.site }}" target="_blank" rel="noopener noreferrer">{{ w.entreprise }}</a>{% else %}{{ w.entreprise }}{% endif %}
+      <form method="post" action="/sources/surveiller/retirer" class="inline"><input type="hidden" name="nom" value="{{ w.entreprise }}"><button class="linkish small" type="submit" aria-label="Retirer {{ w.entreprise }}">retirer</button></form></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 <section class="panel">
   <header class="panel__head"><h2>Agrégateurs et alertes</h2></header>
