@@ -21,3 +21,6 @@ candidature:
   fenetre_visible: true       # le pré-remplissage s'affiche dans une vraie fenêtre
   attente_minutes: 45         # temps laissé pour vérifier et envoyer avant de fermer la fenêtre
   delai_chargement_secondes: 30
+  reponses_ia: true           # rédige les réponses aux questions ouvertes à partir de ton profil (à relire)
+  pause_entre_envois_secondes: 45   # candidature express : rythme entre deux envois
+  max_envois_par_jour: 20           # candidature express : plafond quotidien d'envois automatiques

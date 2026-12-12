@@ -20,7 +20,7 @@ from sqlmodel import col, func, select
 from .. import batch, config, db, llm, notify, pipeline, profile as prof, scheduler, sources
 from ..db import APPLIED, CATEGORIES, PREPARING, STATUSES, ActionLog, ApplicationRun, Document, Offer, SourceRun, StatusEvent
 from .. import profile_form as pf
-from ..apply import email_draft, filler, runner
+from ..apply import email_draft, express, filler, runner
 from ..docgen import package
 from ..scoring import WEIGHTS
 from ..skills import FAMILY_LABELS
@@ -152,6 +152,12 @@ async def import_files(base: dict, cv_upload, letter_upload, replace_lists: bool
     return draft, " ".join(notes), " ".join(errors)
 
 
+# Groupes de statuts utilisés par les chiffres de l'accueil (un clic = les mêmes offres que le chiffre).
+STATUS_GROUPS = {
+    "preparees": {"label": "Toutes les candidatures préparées", "statuts": ["Candidature à préparer", "En attente de validation", "Prête à envoyer"]},
+    "envoyees": {"label": "Toutes les candidatures envoyées", "statuts": ["Envoyée", "Accusé de réception", "Entretien", "Refusée", "Sans réponse"]},
+}
+
 # Favori « Envoyer à l'agent » : lit la page ouverte dans TON navigateur (aucune collecte automatique du site),
 # l'envoie dans un nouvel onglet de l'agent, où tu vérifies avant d'ajouter. Le séparateur ␞ isole les blocs JSON-LD.
 BOOKMARKLET = (
@@ -185,6 +191,11 @@ def back(url: str, msg: str | None = None, kind: str = "ok") -> RedirectResponse
         from urllib.parse import quote
         url = f"{url}{sep}{kind}={quote(msg)}"
     return RedirectResponse(url, status_code=303)
+
+
+def _count_status(status: str) -> int:
+    with db.session() as s:
+        return s.exec(select(func.count()).select_from(Offer).where(Offer.status == status)).one()
 
 
 def stats() -> dict:
@@ -255,7 +266,8 @@ def register(app: FastAPI) -> None:
         n_sources = len(sources.jobs())
         return render(request, "home.html", stats=stats(), top=top, runs=runs, todo=todo, reminders=reminders,
                       next_runs=scheduler.next_runs(), missing=missing, last=_collect_state["last"], prenom=prenom,
-                      new_24h=new_24h, n_ready=len(batch.candidates(30)), lot=batch.state, n_sources=n_sources)
+                      new_24h=new_24h, n_ready=len(batch.candidates(30)), lot=batch.state, n_sources=n_sources,
+                      xstate=express.state, n_to_send=_count_status("Prête à envoyer"))
 
     @app.post("/collecter")
     def collect(source: str = Form("")):
@@ -269,7 +281,48 @@ def register(app: FastAPI) -> None:
         """Progression en direct (collecte et préparation en lot), interrogée par l'interface."""
         p = dict(pipeline.progress)
         return JSONResponse({"running": _collect_state["running"], "collecte": p,
-                             "lot": {k: v for k, v in batch.state.items() if k != "stop"}})
+                             "lot": {k: v for k, v in batch.state.items() if k != "stop"},
+                             "express": {k: v for k, v in express.state.items() if k != "stop"}})
+
+    # ---------- Candidature express ----------
+    @app.post("/express/preparer")
+    def express_prepare(n: int = Form(10), score_min: int = Form(60), chercher: str = Form("")):
+        if not express.start_prepare(max(1, min(n, 30)), max(0, min(score_min, 100)), search_first=bool(chercher)):
+            return back("/", "Une candidature express est déjà en cours.", "info")
+        return back("/", "Candidature express lancée : l'agent prépare les dossiers et lit les formulaires. "
+                         "Tu pourras tout relire avant l'envoi.", "info")
+
+    @app.get("/express", response_class=HTMLResponse)
+    def express_review(request: Request):
+        items = express.review()
+        st = runner.settings()
+        return render(request, "express.html", nav="home", items=items, st=st, sent_today=runner.sent_today(),
+                      xstate=express.state, ia=llm.Ollama().status())
+
+    @app.post("/express/envoyer")
+    async def express_send(request: Request):
+        form = await request.form()
+        oids = [int(x) for x in form.getlist("offre") if str(x).isdigit()]
+        edited: dict[int, dict[str, str]] = {}
+        for k, v in form.items():
+            if k.startswith("rep-"):
+                _, oid, idx = k.split("-", 2)
+                label = form.get(f"lab-{oid}-{idx}")
+                if label and str(v).strip():
+                    edited.setdefault(int(oid), {})[str(label)] = str(v).strip()
+        if not oids:
+            return back("/express", "Coche au moins une candidature.", "err")
+        n = express.start_send(oids, edited, accept_consent=form.get("consentement") == "on")
+        if not n:
+            msg = ("Envoi déjà en cours." if express.state["running"] else
+                   f"Plafond du jour atteint ({runner.settings()['max_envois_par_jour']} envois) : réglable dans config/application.yaml.")
+            return back("/express", msg, "info")
+        return back("/express", f"Envoi de {n} candidature(s) lancé, une à la fois. Les résultats s'affichent ici.", "info")
+
+    @app.post("/express/arreter")
+    def express_stop():
+        express.stop()
+        return back("/express", "Arrêt demandé : l'agent finit la candidature en cours puis s'arrête.", "info")
 
     @app.post("/preparer-lot")
     def batch_prepare(n: int = Form(5), score_min: int = Form(0)):
@@ -289,11 +342,16 @@ def register(app: FastAPI) -> None:
     def offers(request: Request, cat: str = "", statut: str = "", q: str = "", source: str = "", tri: str = "score", tout: int = 0):
         with db.session() as s:
             query = select(Offer)
+            # Un statut précis (ou un groupe : préparées, envoyées) montre toutes les offres concernées,
+            # même devenues incompatibles ou expirées depuis : ce sont tes candidatures.
+            group = STATUS_GROUPS.get(statut)
             if cat:
                 query = query.where(Offer.category == cat)
-            elif not tout:
+            elif not tout and not statut:
                 query = query.where(Offer.category != "Incompatible")
-            if statut:
+            if group:
+                query = query.where(Offer.status.in_(group["statuts"]))
+            elif statut:
                 query = query.where(Offer.status == statut)
             elif not tout:
                 query = query.where(Offer.expired == False)  # noqa: E712
@@ -306,7 +364,7 @@ def register(app: FastAPI) -> None:
             rows = s.exec(query.order_by(order).limit(500)).all()
             n_incompatible = s.exec(select(func.count()).select_from(Offer).where(Offer.category == "Incompatible")).one()
             src = sorted({r for x in s.exec(select(Offer.sources)).all() for r in json.loads(x or "[]")})
-        return render(request, "offers.html", rows=rows, f={"cat": cat, "statut": statut, "q": q, "source": source, "tri": tri, "tout": tout},
+        return render(request, "offers.html", rows=rows, groups=STATUS_GROUPS, f={"cat": cat, "statut": statut, "q": q, "source": source, "tri": tri, "tout": tout},
                       n_incompatible=n_incompatible, all_sources=src)
 
     def new_offer_page(request: Request, draft: dict | None = None, message: str = "", kind: str = "info") -> HTMLResponse:

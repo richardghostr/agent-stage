@@ -21,6 +21,7 @@
   {% if f.cat %}<input type="hidden" name="cat" value="{{ f.cat }}">{% endif %}
   <label>Statut
     <select name="statut" data-autosubmit><option value="">Tous</option>
+      {% for k, g in groups.items() %}<option value="{{ k }}" {% if f.statut == k %}selected{% endif %}>{{ g.label }}</option>{% endfor %}
       {% for s in STATUSES %}<option {% if f.statut == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
   <label>Source
     <select name="source" data-autosubmit><option value="">Toutes</option>

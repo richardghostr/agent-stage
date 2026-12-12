@@ -431,3 +431,23 @@ textarea.code { font-family: var(--mono); font-size: .82rem; line-height: 1.5; w
 .ok-text { color: var(--ok); }
 .import__how { margin: 0 0 14px; }
 @media (max-width: 860px) { .docs { grid-template-columns: 1fr; } }
+
+/* ---------- Candidature express ---------- */
+.express__form { display: grid; gap: 10px; }
+.express__row { display: flex; gap: 14px; flex-wrap: wrap; }
+.express__go { margin-top: 12px; width: 100%; }
+.xform { display: grid; gap: 12px; }
+.xitem { background: var(--bench); border: 1px solid var(--rule); border-radius: var(--radius); padding: 16px 18px; }
+.xitem__pick { flex-direction: row; align-items: center; gap: 12px; color: var(--white); cursor: pointer; }
+.xitem__pick input { width: 18px; height: 18px; margin: 0; flex: none; }
+.xitem__title { font: 650 1.05rem var(--sans); }
+.xitem__meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0 30px; color: var(--muted); font-size: .88rem; align-items: center; }
+.xitem__docs { display: flex; flex-wrap: wrap; gap: 14px; margin: 8px 0 0 30px; }
+.xitem__answers { margin: 12px 0 0 30px; }
+.xitem__answers summary { cursor: pointer; color: var(--predict); font-weight: 600; font-size: .92rem; }
+.xq { margin-top: 12px; gap: 6px; }
+.xq__q { color: var(--white); font-weight: 600; font-size: .9rem; }
+.xbar { position: sticky; bottom: 10px; z-index: 3; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 14px 18px;
+  background: rgba(18,32,48,.97); border: 1px solid var(--rule); border-radius: var(--radius); backdrop-filter: blur(6px); }
+.xbar .check { flex: 1 1 100%; }
+@media (max-width: 700px) { .xitem__meta, .xitem__docs, .xitem__answers { margin-left: 0; } .xbar { bottom: 74px; } }

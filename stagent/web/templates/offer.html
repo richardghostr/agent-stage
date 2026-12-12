@@ -155,14 +155,14 @@
     {% if send.run.message %}<p class="small">{{ send.run.message }}</p>{% endif %}
     {% if send.run.state == "à toi d'envoyer" %}<p class="notice">La fenêtre est ouverte sur ton ordinateur. Vérifie, complète les champs signalés, coche ce qui te revient, puis clique sur le bouton d'envoi encadré en orange.</p>{% endif %}
     {% if send.plan %}
-    <p class="small muted">{{ send.counts.get("rempli", 0) }} rempli(s) · {{ send.counts.get("manquant", 0) }} sans réponse · {{ send.counts.get("à toi", 0) }} à décider par toi · {{ send.counts.get("à vérifier", 0) }} à vérifier</p>
+    <p class="small muted">{{ send.counts.get("rempli", 0) }} rempli(s) · {{ send.counts.get("proposé", 0) }} réponse(s) rédigée(s) à relire · {{ send.counts.get("manquant", 0) }} sans réponse · {{ send.counts.get("à toi", 0) }} à décider par toi · {{ send.counts.get("à vérifier", 0) }} à vérifier</p>
     <table class="table">
       <thead><tr><th>Champ du formulaire</th><th>Valeur</th><th>Statut</th><th>Origine</th></tr></thead>
       <tbody>
       {% for f in send.plan %}
         <tr><td>{{ f.label }}{% if f.required %} <span class="err">*</span>{% endif %}</td>
-          <td class="small">{% if f.type == "file" and f.value %}{{ f.value.split("/")[-1].split("\\")[-1] }}{% else %}{{ (f.value or "")[:90] }}{% if f.value and f.value|length > 90 %}…{% endif %}{% endif %}</td>
-          <td><span class="tag tag--{{ {'rempli':'ok','manquant':'err','à toi':'warn','à vérifier':'warn'}.get(f.status, '') }}">{{ f.status }}</span></td>
+          <td class="small">{% if f.type == "file" and f.value %}{{ f.value.split("/")[-1].split("\\")[-1] }}{% elif f.status == "proposé" %}{{ f.value }}{% else %}{{ (f.value or "")[:90] }}{% if f.value and f.value|length > 90 %}…{% endif %}{% endif %}</td>
+          <td><span class="tag tag--{{ {'rempli':'ok','proposé':'warn','manquant':'err','à toi':'warn','à vérifier':'warn'}.get(f.status, '') }}">{{ f.status }}</span></td>
           <td class="muted small">{{ f.source }}</td></tr>
       {% endfor %}
       </tbody>

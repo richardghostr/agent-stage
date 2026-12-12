@@ -21,9 +21,9 @@
   {% set stages = [
     ("Détectées", stats.detected, "/offres?tout=1", "toutes sources confondues"),
     ("Pertinentes", stats.relevant, "/offres", "très pertinentes et pertinentes"),
-    ("Préparées", stats.prepared, "/offres?statut=Pr%C3%AAte%20%C3%A0%20envoyer", "CV et lettre prêts"),
-    ("Envoyées", stats.sent, "/offres?statut=Envoy%C3%A9e&tout=1", stats.waiting ~ " en attente de réponse"),
-    ("Entretiens", stats.interviews, "/offres?statut=Entretien&tout=1", stats.refused ~ " refus"),
+    ("Préparées", stats.prepared, "/offres?statut=preparees", "dossiers à relire ou prêts"),
+    ("Envoyées", stats.sent, "/offres?statut=envoyees", stats.waiting ~ " en attente de réponse"),
+    ("Entretiens", stats.interviews, "/offres?statut=Entretien", stats.refused ~ " refus"),
   ] %}
   {% for label, val, url, hint in stages %}
   <a class="funnel__step" href="{{ url }}" data-funnel="{{ val }}" data-funnel-max="{{ stats.detected or 1 }}">
@@ -56,30 +56,29 @@
   </section>
 
   <aside class="side">
-    <section class="panel batch" data-batch>
-      <h2>Préparer mes candidatures</h2>
-      {% if lot.running %}
-        <p>Préparation en cours : <span data-batch-progress>{{ lot.done }}/{{ lot.total }}</span></p>
-        <p class="muted small" data-batch-current>{{ lot.current }}</p>
-        <form method="post" action="/preparer-lot/arreter"><button class="btn btn--small btn--ghost" type="submit">Arrêter après celui-ci</button></form>
-      {% elif n_ready %}
-        <p class="muted">{{ n_ready }} offre{{ "s" if n_ready > 1 }} pertinente{{ "s" if n_ready > 1 }} sans dossier. L'agent prépare le CV adapté et la lettre de chacune, tu relis et tu valides.</p>
-        <form method="post" action="/preparer-lot" class="batch__form">
-          <label class="batch__n">Combien ?
-            {% set opts = ([3, 5, 10, 20]|select("le", n_ready)|list + [n_ready])|unique|sort %}
-            {% set pick = 5 if 5 in opts else opts[-1] %}
-            <select name="n">{% for k in opts %}<option value="{{ k }}" {% if k == pick %}selected{% endif %}>{{ k }}</option>{% endfor %}</select>
-          </label>
-          <button class="btn btn--primary" type="submit">Préparer les meilleures</button>
-        </form>
+    <section class="panel express" data-batch>
+      <h2>Candidature express</h2>
+      {% if xstate.running %}
+        <p><b>{{ xstate.phase|capitalize }}</b> : <span data-batch-progress>{{ xstate.done }}/{{ xstate.total }}</span></p>
+        <p class="muted small" data-batch-current>{{ xstate.current }}</p>
+        <form method="post" action="/express/arreter"><button class="btn btn--small btn--ghost" type="submit">Arrêter après celle-ci</button></form>
       {% else %}
-        <p class="muted">Toutes tes offres pertinentes ont déjà un dossier. Les prochaines arriveront avec la prochaine recherche.</p>
+        <p class="muted">L'agent choisit tes meilleures offres, prépare CV et lettre, lit chaque formulaire et rédige les réponses. Tu relis, puis un clic envoie tout.</p>
+        <form method="post" action="/express/preparer" class="express__form">
+          <div class="express__row">
+            <label class="batch__n">Offres <select name="n">{% for k in [5, 10, 15, 20] %}<option {% if k == 10 %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+            <label class="batch__n">Score mini <select name="score_min">{% for k in [50, 60, 70, 80] %}<option {% if k == 60 %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+          </div>
+          <label class="check"><input type="checkbox" name="chercher" value="1" checked> Lancer d'abord une recherche</label>
+          <button class="btn btn--primary" type="submit">Trouver et préparer</button>
+        </form>
+        {% if xstate.results %}
+          <ul class="batch__results">
+            {% for r in xstate.results %}<li><a href="/offres/{{ r.id }}">{{ r.title }}</a> <span class="small {{ 'ok-text' if r.etat in ['prête', 'confirmée'] else 'muted' }}">{{ r.etat }}{% if r.message %} : {{ r.message }}{% endif %}</span></li>{% endfor %}
+          </ul>
+        {% endif %}
       {% endif %}
-      {% if lot.results and not lot.running %}
-        <ul class="batch__results">
-          {% for r in lot.results %}<li><a href="/offres/{{ r.id }}#candidature">{{ r.title }}</a> <span class="{{ 'ok-text' if r.ok else 'err' }} small">{{ r.message }}</span></li>{% endfor %}
-        </ul>
-      {% endif %}
+      <a class="btn express__go" href="/express">Revoir et envoyer{% if n_to_send %} ({{ n_to_send }}){% endif %}</a>
     </section>
 
     {% if todo %}

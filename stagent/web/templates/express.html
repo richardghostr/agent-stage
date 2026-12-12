@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Candidature express · Agent de stage{% endblock %}
+{% block content %}
+<div class="titlebar">
+  <h1 class="h1">Revoir et envoyer</h1>
+  <span class="muted small">{{ sent_today }} envoi{{ "s" if sent_today > 1 }} automatique{{ "s" if sent_today > 1 }} aujourd'hui, plafond {{ st.max_envois_par_jour }}</span>
+</div>
+
+{% if xstate.running or xstate.results %}
+<section class="panel" data-batch>
+  {% if xstate.running %}
+    <h2>{{ xstate.phase|capitalize }} : <span data-batch-progress>{{ xstate.done }}/{{ xstate.total }}</span></h2>
+    <p class="muted small" data-batch-current>{{ xstate.current }}</p>
+    <form method="post" action="/express/arreter"><button class="btn btn--small btn--ghost" type="submit">Arrêter après celle-ci</button></form>
+  {% else %}
+    <h2>Dernier passage</h2>
+  {% endif %}
+  {% if xstate.results %}
+  <ul class="batch__results">
+    {% for r in xstate.results %}
+    <li><a href="/offres/{{ r.id }}#envoi">{{ r.title }}</a> <span class="muted small">{{ r.company or "" }}</span>
+      <span class="small {{ 'ok-text' if r.etat in ['confirmée', 'prête'] else 'err' if r.etat in ['erreur', 'à vérifier'] else 'muted' }}">{{ r.etat }}{% if r.message %} : {{ r.message }}{% endif %}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+
+{% set auto = items|selectattr("auto")|list %}
+{% set semi = items|selectattr("semi")|list %}
+{% set rest = items|rejectattr("auto")|rejectattr("semi")|list %}
+
+{% if not items %}
+<div class="emptystate">
+  <p><b>Aucune candidature prête à envoyer.</b></p>
+  <p class="muted">Depuis l'accueil, lance « Trouver et préparer » : l'agent prépare les dossiers et lit les formulaires, puis elles apparaissent ici.</p>
+</div>
+{% else %}
+<form method="post" action="/express/envoyer" class="xform">
+  <p class="lead-muted">Coche ce que tu veux envoyer. Les réponses rédigées pour toi sont modifiables ; tes corrections sont gardées. Pour un formulaire simple, l'agent clique lui-même sur « Envoyer ». Avec un CAPTCHA, il ouvre la fenêtre pré-remplie et c'est toi qui cliques.</p>
+
+  {% for it in auto + semi %}
+  {% set o = it.offer %}
+  <article class="xitem">
+    <label class="xitem__pick"><input type="checkbox" name="offre" value="{{ o.id }}" checked>
+      <span class="xitem__title">{{ o.title }}</span></label>
+    <p class="xitem__meta"><span>{{ o.company or "?" }}</span><span>{{ o.location or "" }}</span><span>score {{ o.score }}</span>
+      <span class="tag {{ 'tag--ok' if it.auto else 'tag--warn' }}">{{ "envoi automatique" if it.auto else "tu cliques (CAPTCHA)" }}</span></p>
+    <p class="xitem__docs small">
+      {% if it.docs.cv %}<a href="/documents/{{ it.docs.cv.id }}/pdf" target="_blank">CV</a>{% endif %}
+      {% if it.docs.lettre %}<a href="/documents/{{ it.docs.lettre.id }}/pdf" target="_blank">Lettre</a>{% endif %}
+      <a href="/offres/{{ o.id }}#envoi">Détail des champs</a>
+      <a href="{{ it.target.url }}" target="_blank" rel="noopener noreferrer">Formulaire</a>
+    </p>
+    {% if it.proposed %}
+    <details class="xitem__answers" {% if loop.index <= 2 %}open{% endif %}>
+      <summary>{{ it.proposed|length }} réponse{{ "s" if it.proposed|length > 1 }} rédigée{{ "s" if it.proposed|length > 1 }} pour toi</summary>
+      {% for f in it.proposed %}
+      <label class="xq"><span class="xq__q">{{ f.label }}</span>
+        <input type="hidden" name="lab-{{ o.id }}-{{ loop.index0 }}" value="{{ f.label }}">
+        <textarea name="rep-{{ o.id }}-{{ loop.index0 }}" rows="{{ 4 if (f.value or '')|length > 160 else 2 }}" {% if f.maxlength %}maxlength="{{ f.maxlength }}"{% endif %}>{{ f.value }}</textarea>
+        <span class="muted small">{{ f.source }}</span></label>
+      {% endfor %}
+    </details>
+    {% endif %}
+  </article>
+  {% endfor %}
+
+  {% if auto or semi %}
+  <div class="xbar">
+    <label class="check"><input type="checkbox" name="consentement" checked>
+      L'agent peut cocher pour moi les cases de consentement au traitement de mes données, nécessaires à ces candidatures.</label>
+    <button class="btn btn--primary" type="submit" {% if xstate.running %}disabled{% endif %}>Envoyer les candidatures cochées</button>
+    <span class="muted small">Une à la fois, {{ st.pause_entre_envois_secondes }} s entre deux envois. « Envoyée » seulement si la plateforme confirme.</span>
+  </div>
+  {% endif %}
+</form>
+
+{% if rest %}
+<section class="panel">
+  <h2>À finir toi-même</h2>
+  <p class="muted small">Ces formulaires demandent quelque chose que l'agent ne peut pas décider ou faire pour toi.</p>
+  <ul class="olist">
+    {% for it in rest %}
+    <li class="orow"><a class="orow__title" href="/offres/{{ it.offer.id }}#envoi">{{ it.offer.title }}</a>
+      <span class="orow__meta">{{ it.offer.company or "" }} : {{ it.blockers|join(" ; ") }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

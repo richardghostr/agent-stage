@@ -97,7 +97,7 @@ def scan(page) -> ScanResult:
             continue
         for f in info["fields"]:
             fields.append(Field(agent_id=f["agent_id"], tag=f["tag"], type=f["type"], label=f["label"], required=bool(f["required"]),
-                                options=f.get("options") or [], option_ids=f.get("option_ids"), frame=idx))
+                                options=f.get("options") or [], option_ids=f.get("option_ids"), frame=idx, maxlength=f.get("maxlength")))
         captcha |= bool(info["captcha"])
         login |= bool(info["login"])
         submits += int(info["submit_count"])
@@ -120,10 +120,10 @@ def _date_value(value: str, ftype: str) -> str:
 
 
 def fill(page, fields: list[Field]) -> list[Field]:
-    """Remplit les champs marqués « rempli », relit chaque valeur, et ne touche à rien d'autre."""
+    """Remplit les champs « rempli » et « proposé », relit chaque valeur, et ne touche à rien d'autre."""
     frames = page.frames
     for f in fields:
-        if f.status != "rempli" or f.value is None:
+        if f.status not in ("rempli", "proposé") or f.value is None:
             continue
         frame = frames[f.frame] if f.frame < len(frames) else page.main_frame
         loc = frame.locator(f'[data-agent-id="{f.agent_id}"]').first
@@ -131,6 +131,9 @@ def fill(page, fields: list[Field]) -> list[Field]:
             if f.type == "file":
                 loc.set_input_files(f.value)
                 ok = loc.evaluate("e => e.files && e.files.length > 0")
+            elif f.type == "checkbox":
+                loc.check()
+                ok = loc.is_checked()
             elif f.tag == "select":
                 loc.select_option(label=f.value)
                 ok = loc.evaluate("e => e.options[e.selectedIndex] && e.options[e.selectedIndex].textContent.trim()") == f.value.strip()
@@ -143,7 +146,7 @@ def fill(page, fields: list[Field]) -> list[Field]:
                 value = _date_value(f.value, f.type) if f.type in ("date", "month") else f.value
                 loc.fill(value)
                 ok = loc.input_value() == value
-            f.status = "rempli" if ok else "à vérifier"
+            f.status = f.status if ok else "à vérifier"
             if not ok:
                 f.source += " (valeur non confirmée par la page)"
         except Exception as exc:  # noqa: BLE001 - un champ récalcitrant ne doit pas tout arrêter

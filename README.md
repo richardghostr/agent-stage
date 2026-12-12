@@ -6,7 +6,8 @@ Un assistant **personnel et local** pour chercher un stage (ou une alternance) e
 - Un favori **« Envoyer à l'agent »** ajoute en un clic une offre vue sur n'importe quel site (LinkedIn, Indeed…), sans collecte automatique de ces sites.
 - Il **note chaque offre sur 100** par rapport à ton profil réel, en expliquant chaque point.
 - Il **prépare un dossier sur mesure** : CV adapté, lettre de motivation, e-mail, présentation courte, à l'unité ou **pour tes N meilleures offres d'un coup**. Tout est vérifié pour que rien ne soit inventé.
-- Il **pré-remplit les formulaires de candidature** dans une fenêtre visible et s'arrête avant le bouton d'envoi : c'est toujours toi qui envoies.
+- Il **rédige les réponses aux questions ouvertes** des formulaires (« Racontez une anecdote », « Why us? ») à partir de tes vraies expériences, avec l'IA locale.
+- **Candidature express** : un bouton trouve, prépare et lit les formulaires ; après ta relecture, un second bouton **envoie** les candidatures simples (l'agent clique lui-même) et ouvre pré-remplies celles qui ont un CAPTCHA.
 - Il **suit tes candidatures** : statuts, historique, relances, e-mail récapitulatif.
 
 Tout tourne sur ton ordinateur. Tes données, tes clés et ton profil ne quittent pas ta machine. L'IA de rédaction (facultative) tourne aussi en local, via Ollama.
@@ -41,7 +42,7 @@ Tout tourne sur ton ordinateur. Tes données, tes clés et ton profil ne quitten
 **Récupérer le projet :**
 
 ```bash
-git clone https://github.com/richardghostr/agent-stage.git agent-stage
+git clone https://github.com/<utilisateur>/<depot>.git agent-stage
 cd agent-stage
 ```
 
@@ -192,6 +193,16 @@ Rien n'est envoyé sur Internet : le modèle tourne sur ta machine.
    - pour LinkedIn, Indeed, Welcome to the Jungle, JobTeaser, Workday ou Taleo, une **fiche manuelle** donne les valeurs à copier ;
    - pour une candidature par e-mail, l'agent crée un **brouillon Gmail** avec les pièces jointes.
 
+**Candidature express** (accueil) :
+1. **Trouver et préparer** : recherche (facultative), choix des meilleures offres au-dessus du score mini, CV et lettre pour chacune, lecture du formulaire, réponses rédigées pour les questions ouvertes. Les dossiers sans erreur sont validés d'office ; un dossier avec une erreur (chiffre ou outil absent de ton profil) attend ta correction.
+2. **Revoir et envoyer** : chaque candidature avec son CV, sa lettre et les réponses rédigées, modifiables. Coche, puis **Envoyer les candidatures cochées**.
+   - formulaire simple (ni CAPTCHA, ni compte, tout rempli) : l'agent remplit et clique sur « Envoyer », puis attend la confirmation de la plateforme. Une capture de la page est gardée dans `data/captures/` ;
+   - formulaire avec CAPTCHA : une fenêtre s'ouvre pré-remplie, tu cliques ;
+   - reste (compte à créer, question personnelle sans réponse) : listé dans « À finir toi-même ».
+3. Réglages dans `config/application.yaml`, rubrique `candidature` : `pause_entre_envois_secondes` (45), `max_envois_par_jour` (20), `reponses_ia` (oui).
+
+Les réponses rédigées n'utilisent que ton profil et ta lettre ; elles passent le même contrôle anti-invention que la lettre. Sans IA, les questions ouvertes reçoivent une réponse tirée de ton projet le plus proche de l'offre ou de ta lettre ; les champs courts sans réponse te sont laissés.
+
 **Sur téléphone ou en application** : l'interface s'adapte au mobile (barre d'onglets en bas). Dans Chrome ou Edge, menu > **Installer l'application** ouvre l'agent dans sa propre fenêtre, comme un logiciel.
 
 **Commandes utiles** (dans le dossier, environnement activé) :
@@ -242,10 +253,12 @@ Une information absente de l'annonce compte pour moitié et apparaît comme « n
 **Il ne fera jamais :**
 - inventer une compétence, un chiffre ou une expérience ;
 - présenter un projet comme une expérience en entreprise ;
-- cliquer sur le bouton d'envoi d'une candidature ;
-- cocher une case de consentement ;
-- répondre aux questions de diversité ;
-- toucher à un CAPTCHA ;
+- envoyer une candidature sans ton clic sur « Envoyer les candidatures cochées » (page Revoir et envoyer), ni marquer « Envoyée » sans confirmation affichée par la plateforme ;
+- cocher une case de consentement sans ton accord, donné dans cette même page ;
+- répondre aux questions de diversité (il choisit « je préfère ne pas répondre » quand elle est obligatoire) ;
+- deviner une gratification ou une autorisation de travail : ces réponses viennent de ton profil ;
+- toucher à un CAPTCHA (ces formulaires s'ouvrent pré-remplis, tu cliques) ;
+- envoyer en rafale : une candidature à la fois, une pause entre deux, un plafond par jour ;
 - se connecter à ta place ;
 - visiter LinkedIn, Indeed, Welcome to the Jungle ou JobTeaser : seules tes alertes e-mail sont lues ;
 - envoyer tes données ailleurs que sur ton ordinateur. Les seules connexions sortantes sont les sources que tu actives, Gmail et les formulaires que tu ouvres.

@@ -59,6 +59,7 @@
     fields.push({
       agent_id: id, tag: el.tagName.toLowerCase(), type, label: label.replace(/\s*\*\s*$/, ''), required: isRequired(el, label),
       options: el.tagName === 'SELECT' ? [...el.options].map((o) => clean(o.textContent)) : [],
+      maxlength: el.maxLength > 0 ? el.maxLength : null,
     });
   }
   for (const [name, g] of Object.entries(radios)) {

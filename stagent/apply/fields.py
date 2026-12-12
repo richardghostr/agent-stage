@@ -64,10 +64,11 @@ class Field:
     options: list[str]
     option_ids: list[str] | None = None  # boutons radio : un identifiant par option
     frame: int = 0
+    maxlength: int | None = None
     key: str | None = None
     value: str | None = None
     source: str = ""
-    status: str = ""  # rempli | manquant | à toi | ignoré
+    status: str = ""  # rempli | proposé (texte de l'IA ou d'un modèle, à relire) | manquant | à toi | ignoré
 
     def to_dict(self) -> dict:
         return asdict(self)

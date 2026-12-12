@@ -199,3 +199,27 @@ def test_sources_search_and_follow(workspace, monkeypatch):
         assert r.status_code == 303
     cfg = sources.configured()
     assert any(b["plateforme"] == "greenhouse" and b["id"] == "acme" for b in cfg["pages_carrieres"])
+
+
+def test_dashboard_links_show_same_offers_as_counts(workspace, monkeypatch):
+    p = yaml.safe_load(config.PROFILE_FILE.read_text(encoding="utf-8"))
+    p["identite"]["email"] = "camille@exemple.test"  # sinon l'accueil renvoie vers l'inscription
+    config.PROFILE_FILE.write_text(yaml.safe_dump(p, allow_unicode=True), encoding="utf-8")
+    ids = [pipeline.add_manual(f"Stage Data {i}", f"Co{i}", "Paris", None, "x") for i in range(3)]
+    monkeypatch.setattr(pipeline, "score_all", lambda force=False: 0)
+    with db.session() as s:
+        for oid, status, cat in zip(ids, ("En attente de validation", "Prête à envoyer", "Entretien"),
+                                    ("Incompatible", "Très pertinente", "Pertinente")):
+            o = s.get(Offer, oid)
+            o.status, o.category = status, cat
+            s.add(o)
+        s.commit()
+    with client() as c:
+        r = c.get("/offres?statut=preparees")
+        assert "Stage Data 0" in r.text and "Stage Data 1" in r.text and "Stage Data 2" not in r.text
+        r = c.get("/offres?statut=envoyees")
+        assert "Stage Data 2" in r.text and "Stage Data 0" not in r.text
+        r = c.get("/offres?statut=Entretien")
+        assert "Stage Data 2" in r.text
+        home = c.get("/").text
+        assert "/offres?statut=preparees" in home and "/offres?statut=envoyees" in home

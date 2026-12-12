@@ -11,7 +11,7 @@ from sqlmodel import col, select
 
 from .. import config, db, profile as prof
 from ..db import APPLIED, ApplicationRun, Document, Offer, SavedAnswer, now
-from . import fields as fl, filler
+from . import answers as ans, fields as fl, filler
 
 log = logging.getLogger("stagent.apply")
 _running: dict[int, threading.Thread] = {}
@@ -24,7 +24,10 @@ class ApplyError(RuntimeError):
 def settings() -> dict:
     a = config.read_yaml(config.APP_FILE).get("candidature") or {}
     return {"fenetre_visible": a.get("fenetre_visible", True), "attente_minutes": int(a.get("attente_minutes", 45)),
-            "delai_chargement_secondes": int(a.get("delai_chargement_secondes", 30))}
+            "delai_chargement_secondes": int(a.get("delai_chargement_secondes", 30)),
+            "reponses_ia": a.get("reponses_ia", True),
+            "pause_entre_envois_secondes": int(a.get("pause_entre_envois_secondes", 45)),
+            "max_envois_par_jour": int(a.get("max_envois_par_jour", 20))}
 
 
 def _context(offer_id: int):
@@ -52,12 +55,24 @@ def _context(offer_id: int):
     if letter and letter.pdf_path and Path(letter.pdf_path).exists():
         files["cover_file"] = letter.pdf_path
     tgt = filler.target(offer.url, offer.apply_url, offer.source)
-    return offer, tgt, values, files, saved
+    extra = {"profile": p, "letter": letter.content if letter else None,
+             "offer": {"title": offer.title, "company": offer.company, "description": offer.description or ""},
+             "previous": _previous_answers(offer_id)}
+    return offer, tgt, values, files, saved, extra
+
+
+def _previous_answers(offer_id: int) -> dict[str, str]:
+    """Réponses proposées ou relues lors du dernier passage sur cette offre (réutilisées, pas régénérées)."""
+    run = last_run(offer_id)
+    if not run or not run.fields:
+        return {}
+    return {f["label"]: f["value"] for f in json.loads(run.fields)
+            if f.get("status") in ("proposé",) and f.get("value") and f.get("type") not in ("file", "checkbox")}
 
 
 def manual_sheet(offer_id: int) -> dict:
     """Fiche pour candidater à la main : valeurs à copier, fichiers à joindre."""
-    offer, tgt, values, files, _ = _context(offer_id)
+    offer, tgt, values, files, _, _ = _context(offer_id)
     rows = [{"champ": fl.LABELS_FR.get(k, k), "valeur": v, "source": src} for k, (v, src) in values.items() if k != "cover_text"]
     return {"url": tgt.url, "raison": tgt.blocked, "lignes": rows, "fichiers": files,
             "lettre": values.get("cover_text", ("", ""))[0]}
@@ -93,7 +108,8 @@ def _open(pw, visible: bool):
     return ctx, ctx.new_page()
 
 
-def _process(page, run_id: int, tgt: filler.Target, values, files, saved, do_fill: bool) -> filler.ScanResult:
+def _process(page, run_id: int, tgt: filler.Target, values, files, saved, do_fill: bool, extra: dict | None = None,
+             client=None, accept_consent: bool = False) -> filler.ScanResult:
     page.goto(tgt.url, wait_until="domcontentloaded", timeout=settings()["delai_chargement_secondes"] * 1000)
     try:
         page.wait_for_load_state("networkidle", timeout=10_000)
@@ -101,10 +117,18 @@ def _process(page, run_id: int, tgt: filler.Target, values, files, saved, do_fil
         pass
     result = filler.scan(page)
     fl.plan_fields(result.fields, values, saved, files)
+    if extra is not None and settings()["reponses_ia"] and result.fields and not result.login:
+        summary = ans.complete(result.fields, extra["profile"], extra["offer"], extra["letter"], client=client,
+                               accept_consent=accept_consent, previous=extra.get("previous"))
+        if summary["proposes"]:
+            result.notes.append(f"{summary['proposes']} réponse(s) rédigée(s) {'par l’IA locale' if summary['ia'] else 'à partir de ton profil'} : à relire.")
+        result.notes += [f"À vérifier : {a}" for a in summary["alertes"]]
     if result.login:
         result.notes.append("Page de connexion détectée : l'agent s'arrête. Connecte-toi toi-même dans la fenêtre, puis relance le pré-remplissage.")
     if result.captcha:
         result.notes.append("CAPTCHA présent : l'agent n'y touche pas. Tu le valideras toi-même au moment d'envoyer.")
+    if result.fields and result.submit_count < 1:
+        result.notes.append("Bouton d'envoi introuvable.")
     if not result.fields:
         result.notes.append("Aucun champ trouvé : le formulaire s'ouvre peut-être après un bouton « Postuler ». Clique dessus, puis relance.")
     if do_fill and not result.login and result.fields:
@@ -115,9 +139,9 @@ def _process(page, run_id: int, tgt: filler.Target, values, files, saved, do_fil
     return result
 
 
-def analyse(offer_id: int, pw_factory=None) -> int:
-    """Ouvre le formulaire sans l'afficher, liste les champs et ce que l'agent saurait y mettre. Ne remplit rien."""
-    offer, tgt, values, files, saved = _context(offer_id)
+def analyse(offer_id: int, pw_factory=None, client=None) -> int:
+    """Ouvre le formulaire sans l'afficher, liste les champs et ce que l'agent y mettrait (réponses rédigées comprises). Ne remplit rien."""
+    offer, tgt, values, files, saved, extra = _context(offer_id)
     run_id = _new_run(offer_id, "analyse", tgt)
     if tgt.blocked or not tgt.url:
         _update(run_id, state="bloquée", message=tgt.blocked or "pas de lien")
@@ -128,7 +152,7 @@ def analyse(offer_id: int, pw_factory=None) -> int:
         with (pw_factory or sync_playwright)() as pw:
             ctx, page = _open(pw, visible=False)
             try:
-                res = _process(page, run_id, tgt, values, files, saved, do_fill=False)
+                res = _process(page, run_id, tgt, values, files, saved, do_fill=False, extra=extra, client=client)
             finally:
                 ctx.close()
         missing = sum(1 for f in res.fields if f.status == "manquant")
@@ -143,9 +167,10 @@ def analyse(offer_id: int, pw_factory=None) -> int:
     return run_id
 
 
-def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, timeout_s: int | None = None, wait: bool = False) -> int:
+def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, timeout_s: int | None = None, wait: bool = False,
+               client=None, accept_consent: bool = False) -> int:
     """Ouvre une fenêtre visible, pré-remplit, puis attend que TU envoies. S'exécute en arrière-plan."""
-    offer, tgt, values, files, saved = _context(offer_id)
+    offer, tgt, values, files, saved, extra = _context(offer_id)
     if tgt.blocked or not tgt.url:
         raise ApplyError(f"Pré-remplissage impossible : {tgt.blocked or 'pas de lien de candidature'}. Utilise la fiche manuelle.")
     if offer_id in _running and _running[offer_id].is_alive():
@@ -163,7 +188,8 @@ def start_fill(offer_id: int, pw_factory=None, visible: bool | None = None, time
                 ctx, page = _open(pw, visible)
                 try:
                     baseline = None
-                    res = _process(page, run_id, tgt, values, files, saved, do_fill=True)
+                    res = _process(page, run_id, tgt, values, files, saved, do_fill=True, extra=extra, client=client,
+                                   accept_consent=accept_consent)
                     if res.login:
                         _update(run_id, state="bloquée")
                         if visible:
@@ -221,3 +247,110 @@ def save_answers(pairs: list[tuple[str, str]]) -> int:
 def last_run(offer_id: int) -> ApplicationRun | None:
     with db.session() as s:
         return s.exec(select(ApplicationRun).where(ApplicationRun.offer_id == offer_id).order_by(col(ApplicationRun.id).desc())).first()
+
+
+# ---------- Envoi automatique (candidature express) ----------
+
+OK_STATUSES = ("rempli", "proposé", "ignoré")
+
+
+def blockers(fields: list[dict] | list[fl.Field], captcha: bool, login: bool, submit_count: int, accept_consent: bool = True) -> list[str]:
+    """Raisons pour lesquelles un formulaire ne peut pas être envoyé sans toi (liste vide = envoi automatique possible)."""
+    get = (lambda f, k: f.get(k)) if fields and isinstance(fields[0], dict) else (lambda f, k: getattr(f, k))
+    out = []
+    if login:
+        out.append("connexion à un compte demandée")
+    if captcha:
+        out.append("CAPTCHA sur la page : tu cliques toi-même sur « Envoyer »")
+    if not fields:
+        out.append("aucun champ trouvé (formulaire derrière un bouton « Postuler » ?)")
+    elif submit_count < 1:
+        out.append("bouton d'envoi introuvable")
+    for f in fields:
+        if not get(f, "required"):
+            continue
+        st, key = get(f, "status"), get(f, "key")
+        if key == "consent" and accept_consent and get(f, "type") == "checkbox":
+            continue  # cochée au moment de l'envoi, avec ton accord donné dans la revue
+        if st not in OK_STATUSES:
+            out.append(f"« {get(f, 'label')[:60]} » : {'à décider par toi' if st == 'à toi' else st}")
+    return out
+
+
+def sent_today() -> int:
+    start = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    with db.session() as s:
+        return len(s.exec(select(ApplicationRun).where(ApplicationRun.mode == "envoi auto", ApplicationRun.state == "confirmée",
+                                                       ApplicationRun.started_at >= start)).all())
+
+
+SUBMIT_ERRORS_JS = """() => {
+  const bad = [...document.querySelectorAll('[aria-invalid="true"], input:invalid, textarea:invalid, select:invalid')]
+    .filter((e) => e.offsetParent !== null).length;
+  const msg = [...document.querySelectorAll('[role="alert"], .error, .field-error, .error-message, [class*="error"]')]
+    .map((e) => (e.innerText || '').trim()).filter((t) => t && t.length < 200).slice(0, 3);
+  return { bad, msg };
+}"""
+
+
+def submit(offer_id: int, pw_factory=None, client=None, accept_consent: bool = False, wait_s: int = 40,
+           edited: dict[str, str] | None = None) -> tuple[str, str]:
+    """Remplit puis clique sur « Envoyer » si (et seulement si) rien ne demande ton intervention.
+    Statut « Envoyée » uniquement si la plateforme affiche une confirmation. Renvoie (état, message)."""
+    offer, tgt, values, files, saved, extra = _context(offer_id)
+    if tgt.blocked or not tgt.url:
+        return "bloquée", tgt.blocked or "pas de lien de candidature"
+    if edited:
+        extra["previous"] = {**extra.get("previous", {}), **edited}
+    run_id = _new_run(offer_id, "envoi auto", tgt)
+    shot = config.DATA_DIR / "captures" / f"offre-{offer_id}.png"
+    shot.parent.mkdir(parents=True, exist_ok=True)
+    from playwright.sync_api import sync_playwright
+
+    state, message, confirm = "erreur", "", ""
+    try:
+        with (pw_factory or sync_playwright)() as pw:
+            ctx, page = _open(pw, visible=False)
+            try:
+                res = _process(page, run_id, tgt, values, files, saved, do_fill=True, extra=extra, client=client,
+                               accept_consent=accept_consent)
+                why = blockers(res.fields, res.captcha, res.login, res.submit_count, accept_consent)
+                if why:
+                    state, message = "à finir toi-même", " ; ".join(why[:4])
+                else:
+                    baseline = filler.confirmation(page)
+                    frame = max(page.frames, key=lambda fr: sum(1 for f in res.fields if page.frames.index(fr) == f.frame))
+                    frame.locator('[data-agent-submit="0"]').first.click(timeout=10_000)
+                    state, message = "à vérifier", "aucune confirmation affichée après l'envoi"
+                    for _ in range(int(wait_s * 2)):
+                        page.wait_for_timeout(500)
+                        text = filler.confirmation(page)
+                        if text and text != baseline:
+                            state, message, confirm = "confirmée", "", text
+                            break
+                    if state != "confirmée":
+                        try:
+                            err = frame.evaluate(SUBMIT_ERRORS_JS)
+                            if err["bad"] or err["msg"]:
+                                message = "la page signale une erreur : " + (" / ".join(err["msg"]) or f"{err['bad']} champ(s) refusé(s)")
+                        except Exception:  # noqa: BLE001 - page changée
+                            pass
+                        if filler.scan(page).captcha:
+                            message = "un CAPTCHA est apparu après le clic : termine toi-même"
+                try:
+                    page.screenshot(path=str(shot), full_page=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            finally:
+                ctx.close()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("envoi automatique impossible")
+        state, message = "erreur", f"{type(exc).__name__}: {exc}"[:300]
+    _update(run_id, state=state, message=message, confirmation=confirm)
+    with db.session() as s:
+        if state == "confirmée":
+            o = s.get(Offer, offer_id)
+            db.set_status(s, o, "Envoyée", f"envoi automatique, confirmation : « {confirm[:200]} »")
+        db.log(s, "envoi automatique", f"offre {offer_id} : {state}{' · ' + message if message else ''}")
+        s.commit()
+    return state, message or confirm
