@@ -167,3 +167,40 @@ def from_url(http: Http, url: str) -> LinkResult:
             return LinkResult(offer=raw)
     return LinkResult(draft=page_draft(html, url), message="Pas de fiche d'offre structurée sur cette page : vérifie les champs pré-remplis, "
                       "surtout la description (garde seulement l'annonce), puis ajoute.")
+
+
+APPLY_TEXT = re.compile(r"(postuler|candidater|apply|voir l['’]offre|view job|see job|acc[eé]der [àa] l['’]offre|continuer)", re.I)
+
+
+def resolve_apply(http: Http, url: str, aggregator_hosts: tuple[str, ...] = ("adzuna.", "jooble.", "optioncarriere.", "jobijoba.")) -> str | None:
+    """Suit le lien d'une annonce relayée (Adzuna…) jusqu'à la page de l'employeur, comme un clic sur « Postuler ».
+    Renvoie l'adresse finale si elle n'est plus chez l'agrégateur, sinon None."""
+    def outside(u: str) -> bool:
+        return bool(u) and not any(h in urlparse(u).netloc.lower() for h in aggregator_hosts)
+
+    current = url
+    for _ in range(3):  # au plus trois pages intermédiaires
+        try:
+            r = http._request("GET", current, follow_redirects=True)
+        except SourceError:
+            return None
+        final = str(r.url)
+        if outside(final):
+            return final
+        soup = BeautifulSoup(r.text or "", "html.parser")
+        nxt = None
+        meta = soup.find("meta", attrs={"http-equiv": re.compile("refresh", re.I)})
+        if meta and "url=" in (meta.get("content") or "").lower():
+            nxt = meta["content"].split("=", 1)[1].strip(" '\"")
+        if not nxt:
+            for a in soup.find_all("a", href=True):
+                if APPLY_TEXT.search(a.get_text(" ", strip=True)) or APPLY_TEXT.search(a.get("aria-label") or ""):
+                    nxt = a["href"]
+                    break
+        if not nxt:
+            return None
+        from urllib.parse import urljoin
+        current = urljoin(final, nxt)
+        if outside(current):
+            return current
+    return None

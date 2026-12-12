@@ -13,8 +13,10 @@
     if (!live) return;
     live.hidden = false;
     const done = c.done || 0, total = c.total || 0;
-    live.querySelector('[data-live-title]').textContent = c.state === 'notation' ? 'Notation des offres' : 'Recherche en cours';
-    live.querySelector('[data-live-count]').textContent = `${done}/${total} sources · ${c.new || 0} nouvelle${(c.new || 0) > 1 ? 's' : ''}`;
+    const prep = c.state === 'prep';
+    live.querySelector('[data-live-title]').textContent = prep ? 'Préparation des candidatures' : c.state === 'notation' ? 'Notation des offres' : 'Recherche en cours';
+    live.querySelector('[data-live-count]').textContent = prep ? `${done}/${total} dossiers · ${c.current || ''}`
+      : `${done}/${total} sources · ${c.new || 0} nouvelle${(c.new || 0) > 1 ? 's' : ''}`;
     live.querySelector('[data-live-bar]').style.width = total ? `${Math.round((done / total) * 100)}%` : '8%';
     live.querySelector('[data-live-list]').innerHTML = (c.sources || []).map((s) => {
       const cls = s.state === 'ok' ? 'is-ok' : s.state === 'erreur' ? 'is-err' : s.state === 'en cours' ? 'is-run' : '';
@@ -30,12 +32,13 @@
       s = await r.json();
     } catch (e) { setTimeout(tick, 4000); return; }
     const c = s.collecte || {};
-    const running = s.running || c.running;
+    const ex = s.express || {};
+    const running = s.running || c.running || ex.running;
     if (running) {
-      render(c);
+      render(c.running || !ex.running ? c : { state: 'prep', done: ex.done, total: ex.total, current: ex.current, sources: [] });
       document.body.dataset.collecting = '1';
       if (btn) btn.disabled = true;
-      if (label) label.textContent = 'Recherche en cours';
+      if (label) label.textContent = c.running ? 'Recherche en cours' : 'Préparation en cours';
     }
     if (wasRunning && !running) {  // terminé : on recharge pour afficher les nouvelles offres
       location.replace(location.pathname + location.search);
@@ -131,7 +134,7 @@ requestAnimationFrame(() => {
     const k = e.key.toLowerCase();
     if (gPending) {
       gPending = false;
-      const go = { a: '/', o: '/offres', p: '/profil', s: '/sources', c: '/criteres', j: '/journal' }[k];
+      const go = { a: '/', o: '/offres', c: '/candidatures', p: '/profil', s: '/sources', r: '/reglages', j: '/journal' }[k];
       if (go) { location.href = go; e.preventDefault(); }
       return;
     }
@@ -288,3 +291,46 @@ document.querySelectorAll('.drop input[type=file]').forEach((inp) => {
     if (small && name) small.textContent = name;
   });
 });
+
+// ---------- Tableau des candidatures : glisser-déposer, ou menu « Déplacer » ----------
+(function () {
+  const board = document.querySelector('[data-board]');
+  if (!board) return;
+  const move = (oid, lane) => {
+    const f = document.createElement('form');
+    f.method = 'post'; f.action = '/candidatures/deplacer';
+    for (const [k, v] of [['oid', oid], ['colonne', lane]]) {
+      const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i);
+    }
+    document.body.appendChild(f); f.submit();
+  };
+  board.querySelectorAll('[data-autosubmit-move]').forEach((s) => s.addEventListener('change', () => { if (s.value) s.form.submit(); }));
+  let dragged = null;
+  board.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('[data-card]');
+    if (!card) return;
+    dragged = card; card.classList.add('is-drag');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', card.dataset.card);
+  });
+  board.addEventListener('dragend', () => {
+    if (dragged) dragged.classList.remove('is-drag');
+    dragged = null;
+    board.querySelectorAll('.is-over').forEach((l) => l.classList.remove('is-over'));
+  });
+  board.querySelectorAll('[data-lane]').forEach((lane) => {
+    lane.addEventListener('dragover', (e) => {
+      if (!dragged || !lane.hasAttribute('data-droppable') || lane.contains(dragged)) return;
+      e.preventDefault(); lane.classList.add('is-over');
+    });
+    lane.addEventListener('dragleave', () => lane.classList.remove('is-over'));
+    lane.addEventListener('drop', (e) => {
+      e.preventDefault(); lane.classList.remove('is-over');
+      if (dragged && lane.hasAttribute('data-droppable') && !lane.contains(dragged)) {
+        lane.querySelector('.lane__list').prepend(dragged);
+        move(dragged.dataset.card, lane.dataset.lane);
+      }
+    });
+  });
+  board.querySelectorAll('[data-ring]').forEach((el) => el.style.setProperty('--v', el.dataset.ring));
+})();

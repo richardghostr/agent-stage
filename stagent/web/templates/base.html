@@ -14,20 +14,21 @@
 <body data-collecting="{{ 1 if collecting else 0 }}">
 {% set nav_items = [("home", "Accueil", "/", "M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"),
                     ("offers", "Offres", "/offres", "M4 7h16M4 12h16M4 17h10"),
+                    ("board", "Candidatures", "/candidatures", "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"),
                     ("profile", "Profil", "/profil", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0"),
-                    ("criteria", "Critères", "/criteres", "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4"),
-                    ("sources", "Sources", "/sources", "M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v8"),
-                    ("journal", "Journal", "/journal", "M6 4h12v16H6zM9 8h6M9 12h6M9 16h3")] %}
+                    ("settings", "Réglages", "/reglages", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 12l2-1-2-4-2 .5-1.5-1.2L15 4h-4l-.5 2.3L9 7.5 7 7 5 11l2 1v1l-2 1 2 4 2-.5 1.5 1.2L11 22h4l.5-2.3 1.5-1.2 2 .5 2-4-2-1z")] %}
+{% set nav_cur = "settings" if nav in ("criteria", "sources", "journal", "settings") else nav %}
 <header class="top">
   <a class="brand" href="/" aria-label="Agent de stage, accueil"><span class="brand__mark" aria-hidden="true"></span><span class="brand__name">Agent de stage</span></a>
   <nav class="top__nav" aria-label="Navigation principale">
     {% for key, label, url, icon in nav_items %}
-      <a href="{{ url }}" {% if nav == key %}aria-current="page"{% endif %}>{{ label }}</a>
+      <a href="{{ url }}" {% if nav_cur == key %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
-  <form method="post" action="/collecter" class="top__run">
+  <form method="post" action="/express/preparer" class="top__run">
+    <input type="hidden" name="chercher" value="1">
     <button class="btn btn--primary btn--scan" type="submit" {% if collecting %}disabled{% endif %} data-collect title="Raccourci : R">
-      <span class="scan-dot" aria-hidden="true"></span><span data-collect-label>{% if collecting %}Recherche en cours{% else %}Lancer une recherche{% endif %}</span>
+      <span class="scan-dot" aria-hidden="true"></span><span data-collect-label>{% if collecting %}Recherche en cours{% else %}Lancer ma recherche{% endif %}</span>
     </button>
   </form>
 </header>
@@ -57,8 +58,8 @@
 </footer>
 
 <nav class="tabbar" aria-label="Navigation">
-  {% for key, label, url, icon in nav_items[:5] %}
-  <a href="{{ url }}" {% if nav == key %}aria-current="page"{% endif %}>
+  {% for key, label, url, icon in nav_items %}
+  <a href="{{ url }}" {% if nav_cur == key %}aria-current="page"{% endif %}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg><span>{{ label }}</span>
   </a>
   {% endfor %}
@@ -71,7 +72,7 @@
     <dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Offre suivante, précédente</dd>
     <dt><kbd>Entrée</kbd></dt><dd>Ouvrir l'offre sélectionnée</dd>
     <dt><kbd>R</kbd></dt><dd>Lancer une recherche</dd>
-    <dt><kbd>G</kbd> puis <kbd>A</kbd>, <kbd>O</kbd>, <kbd>P</kbd>, <kbd>S</kbd></dt><dd>Aller à l'accueil, aux offres, au profil, aux sources</dd>
+    <dt><kbd>G</kbd> puis <kbd>A</kbd>, <kbd>O</kbd>, <kbd>C</kbd>, <kbd>P</kbd>, <kbd>S</kbd></dt><dd>Accueil, offres, candidatures, profil, sources</dd>
     <dt><kbd>?</kbd></dt><dd>Afficher cette aide</dd>
   </dl>
   <form method="dialog"><button class="btn">Fermer</button></form>

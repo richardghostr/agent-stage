@@ -152,6 +152,65 @@ async def import_files(base: dict, cv_upload, letter_upload, replace_lists: bool
     return draft, " ".join(notes), " ".join(errors)
 
 
+# Tableau « Candidatures » : colonnes, statuts qu'elles regroupent, et statut posé quand on y dépose une carte.
+BOARD = [
+    {"key": "preparer", "label": "À préparer", "statuts": ["Sélectionnée", "Candidature à préparer"], "drop": "Sélectionnée",
+     "hint": "Offres retenues : l'agent prépare CV et lettre."},
+    {"key": "relire", "label": "À relire", "statuts": ["En attente de validation"], "drop": None,
+     "hint": "Dossiers prêts à relire puis valider."},
+    {"key": "pretes", "label": "Prêtes à envoyer", "statuts": ["Prête à envoyer"], "drop": None,
+     "hint": "Validées : envoie-les depuis « Revoir et envoyer »."},
+    {"key": "envoyees", "label": "Envoyées", "statuts": ["Envoyée", "Accusé de réception", "Sans réponse"], "drop": "Envoyée",
+     "hint": "En attente de réponse. Dépose ici une candidature faite à la main."},
+    {"key": "entretiens", "label": "Entretiens", "statuts": ["Entretien"], "drop": "Entretien", "hint": "Bravo !"},
+    {"key": "refus", "label": "Refus", "statuts": ["Refusée"], "drop": "Refusée", "hint": "Ça arrive à tout le monde."},
+]
+
+KEY_GROUPS = {
+    "adzuna": {"label": "Adzuna", "keys": [("ADZUNA_APP_ID", "Application ID"), ("ADZUNA_APP_KEY", "Application Key")],
+               "source": ("adzuna", "adzuna"), "url": "https://developer.adzuna.com/signup",
+               "why": "Le plus gros volume d'offres (stages et alternances de tous les sites d'emploi). Gratuit : crée un compte développeur, "
+                      "puis copie l'« Application ID » et l'« Application Key » de ton tableau de bord."},
+    "ft": {"label": "France Travail", "keys": [("FT_CLIENT_ID", "Identifiant client"), ("FT_CLIENT_SECRET", "Clé secrète")],
+           "source": ("france_travail", "france-travail"), "url": "https://francetravail.io",
+           "why": "Offres publiées sur France Travail, surtout utiles pour l'alternance. Ton application doit être abonnée à l'API « Offres d'emploi »."},
+    "gmail": {"label": "Gmail", "keys": [("GMAIL_ADRESSE", "Adresse Gmail"), ("GMAIL_MOT_DE_PASSE_APPLICATION", "Mot de passe d'application")],
+              "source": ("alertes_email", "email"), "url": "https://myaccount.google.com/apppasswords",
+              "why": "Lit tes alertes LinkedIn, Indeed, Welcome to the Jungle et JobTeaser, envoie le résumé du jour et crée les brouillons. "
+                     "Utilise un mot de passe d'application (16 lettres), jamais ton vrai mot de passe : il faut la validation en deux étapes."},
+}
+
+
+def board_columns() -> list[dict]:
+    with db.session() as s:
+        rows = s.exec(select(Offer).where(Offer.status.in_([st for c in BOARD for st in c["statuts"]]))
+                      .order_by(col(Offer.updated_at).desc())).all()
+    cols = []
+    for c in BOARD:
+        items = [o for o in rows if o.status in c["statuts"]]
+        cols.append({**c, "items": items})
+    return cols
+
+
+def setup_steps() -> list[dict]:
+    """« Premiers pas » : ce qui reste à faire pour que l'outil trouve et envoie des candidatures."""
+    cfg = sources.configured()
+    n_boards = len([b for b in cfg.get("pages_carrieres") or [] if b.get("active", True) is not False])
+    adz = bool(config.secret("ADZUNA_APP_ID") and config.secret("ADZUNA_APP_KEY") and (cfg.get("adzuna") or {}).get("active"))
+    with db.session() as s:
+        searched = s.exec(select(SourceRun)).first() is not None
+        sent = s.exec(select(Offer).where(Offer.status.in_(list(APPLIED)))).first() is not None
+    ia_ok = llm.Ollama().status()[0]
+    return [
+        {"done": True, "label": "Créer ton profil", "url": "/profil"},
+        {"done": adz, "label": "Connecter Adzuna (gratuit) pour des milliers d'offres", "url": "/reglages#cles", "cta": "Connecter"},
+        {"done": n_boards >= 10, "label": f"Suivre au moins 10 entreprises ({n_boards} pour l'instant)", "url": "/sources", "cta": "Choisir"},
+        {"done": searched, "label": "Lancer ta première recherche", "url": None},
+        {"done": sent, "label": "Envoyer ta première candidature", "url": "/express"},
+        {"done": ia_ok, "label": "Installer l'IA locale (facultatif) : lettres et réponses sur mesure", "url": "/reglages#ia", "cta": "Comment", "optional": True},
+    ]
+
+
 # Groupes de statuts utilisés par les chiffres de l'accueil (un clic = les mêmes offres que le chiffre).
 STATUS_GROUPS = {
     "preparees": {"label": "Toutes les candidatures préparées", "statuts": ["Candidature à préparer", "En attente de validation", "Prête à envoyer"]},
@@ -181,7 +240,7 @@ COMPANY_SUGGESTIONS = [
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
     ctx.setdefault("nav", name.split(".")[0])
-    ctx["collecting"] = _collect_state["running"]
+    ctx["collecting"] = bool(_collect_state["running"] or pipeline.progress.get("running") or express.state.get("running"))
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -191,6 +250,10 @@ def back(url: str, msg: str | None = None, kind: str = "ok") -> RedirectResponse
         from urllib.parse import quote
         url = f"{url}{sep}{kind}={quote(msg)}"
     return RedirectResponse(url, status_code=303)
+
+
+def _mask(v: str | None) -> str:
+    return "" if not v else ("•" * 6 + v[-4:] if len(v) > 6 else "•" * len(v))
 
 
 def _count_status(status: str) -> int:
@@ -264,7 +327,10 @@ def register(app: FastAPI) -> None:
         except prof.ProfileError:
             prenom = ""
         n_sources = len(sources.jobs())
-        return render(request, "home.html", stats=stats(), top=top, runs=runs, todo=todo, reminders=reminders,
+        steps = setup_steps()
+        n_relire = _count_status("En attente de validation")
+        return render(request, "home.html", steps=steps, steps_left=[x for x in steps if not x["done"] and not x.get("optional")],
+                      n_relire=n_relire, stats=stats(), top=top, runs=runs, todo=todo, reminders=reminders,
                       next_runs=scheduler.next_runs(), missing=missing, last=_collect_state["last"], prenom=prenom,
                       new_24h=new_24h, n_ready=len(batch.candidates(30)), lot=batch.state, n_sources=n_sources,
                       xstate=express.state, n_to_send=_count_status("Prête à envoyer"))
@@ -767,6 +833,79 @@ def register(app: FastAPI) -> None:
                       ia_cfg=llm.settings(), found=found, searched=searched or [], followed=followed, suggestions=suggestions,
                       platforms=ats.PLATFORM_LABELS, auto_q=aggregators.auto_queries(),
                       sess=browser_session.summary(), sess_open=browser_session.is_open(), imp=companies.state)
+
+    # ---------- Réglages ----------
+    @app.get("/reglages", response_class=HTMLResponse)
+    def settings_page(request: Request):
+        cfg = sources.configured()
+        groups = []
+        for key, g in KEY_GROUPS.items():
+            present = all(config.secret(k) for k, _ in g["keys"])
+            block, ref = g["source"]
+            groups.append({**g, "key": key, "present": present, "active": bool((cfg.get(block) or {}).get("active")), "ref": ref,
+                           "masked": {k: _mask(config.secret(k)) for k, _ in g["keys"]}})
+        return render(request, "settings.html", nav="settings", groups=groups, ia=llm.Ollama().status(), ia_cfg=llm.settings(),
+                      app_cfg=config.app_settings(), st=runner.settings(), sess=browser_session.summary())
+
+    @app.post("/reglages/cles")
+    async def settings_keys(request: Request):
+        form = await request.form()
+        g = KEY_GROUPS.get(str(form.get("groupe")))
+        if not g:
+            raise HTTPException(400)
+        changed = 0
+        for k, _ in g["keys"]:
+            v = str(form.get(k) or "").strip()
+            if v and not v.startswith("•"):
+                config.set_secret(k, v)
+                changed += 1
+        if not all(config.secret(k) for k, _ in g["keys"]):
+            return back("/reglages#cles", f"{g['label']} : remplis les deux champs.", "err")
+        block, ref = g["source"]
+        cfg = sources.configured()
+        cfg.setdefault(block, {})["active"] = True  # brancher = activer
+        config.write_yaml(config.SOURCES_FILE, cfg, config.header_of(config.SOURCES_FILE))
+        if ref == "france-travail":
+            aggregators._FT_TOKEN.clear()
+        job = next((j for j in sources.jobs() if j.ref == ref), None)
+        try:
+            n = len(job.run(Http(retries=0))) if job else 0
+            return back("/reglages#cles", f"{g['label']} connecté et activé : {n} offre(s) trouvée(s) au test. Elles arriveront à la prochaine recherche.")
+        except SourceError as exc:
+            return back("/reglages#cles", f"{g['label']} : clés enregistrées, mais le test échoue : {exc}", "err")
+        except Exception as exc:  # noqa: BLE001
+            return back("/reglages#cles", f"{g['label']} : clés enregistrées, test impossible ({type(exc).__name__}).", "err")
+
+    @app.post("/reglages/envoi")
+    def settings_sending(max_per_day: int = Form(20, alias="max"), pause: int = Form(45), ia: str = Form("")):
+        cfg = config.read_yaml(config.APP_FILE)
+        c = cfg.setdefault("candidature", {})
+        c["max_envois_par_jour"] = min(200, max(1, max_per_day))
+        c["pause_entre_envois_secondes"] = min(600, max(10, pause))
+        c["reponses_ia"] = bool(ia)
+        config.write_yaml(config.APP_FILE, cfg, config.header_of(config.APP_FILE))
+        return back("/reglages#envoi", "Réglages d'envoi enregistrés.")
+
+    # ---------- Candidatures (tableau) ----------
+    @app.get("/candidatures", response_class=HTMLResponse)
+    def board_page(request: Request):
+        return render(request, "board.html", nav="board", cols=board_columns())
+
+    @app.post("/candidatures/deplacer")
+    def board_move(oid: int = Form(...), colonne: str = Form(...)):
+        col_ = next((c for c in BOARD if c["key"] == colonne), None)
+        if not col_ or not col_["drop"]:
+            return back("/candidatures", "Cette colonne se remplit toute seule (préparation, validation).", "info")
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404)
+            if o.status not in col_["statuts"]:
+                note = "déplacée dans le tableau" + (" (candidature faite à la main)" if col_["drop"] == "Envoyée" else "")
+                db.set_status(s, o, col_["drop"], note)
+                db.log(s, "statut", f"offre {oid} : {col_['drop']}")
+                s.commit()
+        return back("/candidatures", None)
 
     @app.post("/sources/importer")
     def sources_import(liste: str = Form(...), suivre: str = Form("")):

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Réglages · Agent de stage{% endblock %}
+{% block content %}
+<h1 class="h1">Réglages</h1>
+
+<nav class="hub" aria-label="Réglages">
+  <a class="hub__item" href="/criteres"><b>Ce que je cherche</b><span>Contrat, durée, dates, zone, intitulés visés, fréquence des recherches</span></a>
+  <a class="hub__item" href="/sources"><b>Où chercher</b><span>Entreprises suivies, import d'une liste, sites à surveiller</span></a>
+  <a class="hub__item" href="/sources#connexions"><b>Mes espaces candidats</b><span>{% if sess.exists %}{{ sess.sites|length }} site(s) connecté(s){% else %}Workday, Taleo… : te connecter une fois{% endif %}</span></a>
+  <a class="hub__item" href="/journal"><b>Journal et données</b><span>Historique des actions, export, suppression</span></a>
+</nav>
+
+<section class="panel" id="cles">
+  <header class="panel__head"><h2>Connexions</h2><span class="muted small">Gratuites. Gardées sur ton ordinateur (fichier .env), jamais affichées en entier.</span></header>
+  <div class="keys">
+  {% for g in groups %}
+    <form method="post" action="/reglages/cles" class="key {{ 'is-on' if g.present and g.active }}">
+      <input type="hidden" name="groupe" value="{{ g.key }}">
+      <div class="key__head">
+        <h3>{{ g.label }}</h3>
+        <span class="tag {{ 'tag--ok' if g.present and g.active else ('tag--warn' if g.present else '') }}">{{ "connecté" if g.present and g.active else ("clés présentes, source désactivée" if g.present else "non connecté") }}</span>
+      </div>
+      <p class="small muted">{{ g.why }} <a href="{{ g.url }}" target="_blank" rel="noopener noreferrer">Obtenir les clés</a></p>
+      {% for k, lab in g["keys"] %}
+      <label>{{ lab }}
+        <input name="{{ k }}" {% if "MOT_DE_PASSE" in k or "SECRET" in k or k == "ADZUNA_APP_KEY" %}type="password"{% elif "ADRESSE" in k %}type="email"{% endif %}
+               autocomplete="off" spellcheck="false" placeholder="{{ g.masked[k] or '' }}"></label>
+      {% endfor %}
+      <button class="btn {{ 'btn--primary' if not g.present }}" type="submit" data-busy="Test en cours…">{{ "Remplacer et tester" if g.present else "Connecter" }}</button>
+    </form>
+  {% endfor %}
+  </div>
+</section>
+
+<section class="panel" id="ia">
+  <header class="panel__head"><h2>IA locale</h2>
+    <span class="tag {{ 'tag--ok' if ia[0] else 'tag--warn' }}">{{ "prête" if ia[0] else "non installée" }}</span></header>
+  <p class="small">{{ ia[1] }}</p>
+  {% if not ia[0] %}
+  <ol class="small plain">
+    <li>Installe Ollama (gratuit) : <a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">ollama.com/download</a>.</li>
+    <li>Dans un terminal : <code>ollama pull {{ ia_cfg.modele }}</code> (environ 5 Go ; sur un ordinateur modeste, <code>qwen3:4b</code>).</li>
+    <li>Recharge cette page : « prête » doit s'afficher.</li>
+  </ol>
+  {% endif %}
+  <p class="muted small">Sans IA, tout marche quand même : lettres tirées de ta lettre de base, réponses tirées de tes projets. Avec, elles sont rédigées sur mesure pour chaque offre. Rien ne quitte ton ordinateur.</p>
+</section>
+
+<section class="panel" id="envoi">
+  <header class="panel__head"><h2>Envoi automatique</h2></header>
+  <form method="post" action="/reglages/envoi" class="row row--end">
+    <label>Candidatures automatiques par jour, au plus <input type="number" name="max" min="1" max="200" value="{{ st.max_envois_par_jour }}"></label>
+    <label>Pause entre deux envois (secondes) <input type="number" name="pause" min="10" max="600" value="{{ st.pause_entre_envois_secondes }}"></label>
+    <label class="check"><input type="checkbox" name="ia" value="1" {% if st.reponses_ia %}checked{% endif %}> Rédiger les réponses aux questions ouvertes</label>
+    <button class="btn" type="submit">Enregistrer</button>
+  </form>
+  <p class="muted small">Une candidature à la fois, avec une pause : les plateformes bloquent les envois en rafale, et un recruteur reçoit une candidature soignée plutôt qu'une série identique.</p>
+</section>
+{% endblock %}

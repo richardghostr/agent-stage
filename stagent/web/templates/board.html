@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_macros.html" import ring %}
+{% block title %}Candidatures · Agent de stage{% endblock %}
+{% block content %}
+<div class="titlebar">
+  <h1 class="h1">Candidatures</h1>
+  <a class="btn btn--primary" href="/express">Revoir et envoyer</a>
+</div>
+<p class="lead-muted">Fais glisser une carte pour la changer d'étape (ou utilise son menu). Les colonnes « À relire » et « Prêtes » se remplissent toutes seules.</p>
+
+<div class="board" data-board>
+  {% for c in cols %}
+  <section class="lane" data-lane="{{ c.key }}" {% if c.drop %}data-droppable{% endif %} aria-labelledby="lane-{{ c.key }}">
+    <header class="lane__head"><h2 id="lane-{{ c.key }}">{{ c.label }}</h2><span class="lane__n">{{ c["items"]|length }}</span></header>
+    <p class="lane__hint">{{ c.hint }}</p>
+    <ul class="lane__list">
+      {% for o in c["items"] %}
+      <li class="bcard" draggable="true" data-card="{{ o.id }}">
+        {{ ring(o) }}
+        <div class="bcard__main">
+          <a class="bcard__title" href="/offres/{{ o.id }}">{{ o.title }}</a>
+          <span class="bcard__meta">{{ o.company or "?" }}{% if o.status not in c.statuts[:1] %} · {{ o.status }}{% endif %}</span>
+          <span class="bcard__date">{{ o.updated_at|fr_date }}</span>
+        </div>
+        <form method="post" action="/candidatures/deplacer" class="bcard__move">
+          <input type="hidden" name="oid" value="{{ o.id }}">
+          <label class="sr-only" for="mv-{{ o.id }}">Déplacer</label>
+          <select id="mv-{{ o.id }}" name="colonne" data-autosubmit-move>
+            <option value="">Déplacer…</option>
+            {% for d in cols if d.drop and d.key != c.key %}<option value="{{ d.key }}">{{ d.label }}</option>{% endfor %}
+          </select>
+        </form>
+      </li>
+      {% else %}
+      <li class="lane__empty">Rien ici.</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

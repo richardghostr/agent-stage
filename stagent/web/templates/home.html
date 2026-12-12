@@ -6,24 +6,82 @@
     <h1 class="greet__title">{% if prenom %}Bonjour {{ prenom }}.{% else %}Bonjour.{% endif %}</h1>
     <p class="greet__line">
       {% if new_24h %}<b>{{ new_24h }}</b> nouvelle{{ "s" if new_24h > 1 }} offre{{ "s" if new_24h > 1 }} depuis hier.
-      {% elif stats.detected %}Rien de nouveau depuis hier.
-      {% else %}Lance ta première recherche : l'agent interroge tes {{ n_sources }} source{{ "s" if n_sources > 1 }} en même temps.{% endif %}
+      {% elif stats.detected %}Rien de nouveau depuis hier.{% endif %}
       {% if next_runs and next_runs.get("collecte") %}Prochaine recherche automatique : {{ next_runs.get("collecte") }}.{% endif %}
     </p>
   </div>
-  <div class="greet__actions">
-    <a class="btn" href="/offres/nouvelle">Ajouter une offre</a>
-  </div>
 </section>
 
-{# Le parcours d'une candidature, de la détection à l'entretien : la largeur suit le nombre d'offres. #}
+{# La prochaine chose à faire, toujours une seule. #}
+<section class="next" aria-label="Prochaine étape">
+  {% if xstate.running %}
+    <div class="next__text" data-batch>
+      <h2>{{ "Recherche des offres" if xstate.phase == "recherche" else ("Envoi des candidatures" if xstate.phase == "envoi" else "Préparation de tes candidatures") }}
+        <span class="next__count" data-batch-progress>{{ xstate.done }}/{{ xstate.total }}</span></h2>
+      <p class="muted" data-batch-current>{{ xstate.current }}</p>
+    </div>
+    <form method="post" action="/express/arreter"><button class="btn btn--ghost" type="submit">Arrêter</button></form>
+  {% elif n_to_send %}
+    <div class="next__text">
+      <h2>{{ n_to_send }} candidature{{ "s" if n_to_send > 1 }} prête{{ "s" if n_to_send > 1 }} à partir</h2>
+      <p class="muted">Jette un œil aux réponses rédigées pour toi, puis envoie tout en un clic.</p>
+    </div>
+    <a class="btn btn--primary btn--big" href="/express">Revoir et envoyer</a>
+  {% elif n_relire %}
+    <div class="next__text">
+      <h2>{{ n_relire }} dossier{{ "s" if n_relire > 1 }} à corriger</h2>
+      <p class="muted">L'agent a signalé un point (chiffre ou outil absent de ton profil). Corrige-le dans la fiche, puis valide.</p>
+    </div>
+    <a class="btn btn--primary btn--big" href="/offres?statut=En%20attente%20de%20validation">Voir les dossiers</a>
+  {% else %}
+    <div class="next__text">
+      <h2>{% if stats.detected %}Trouve et prépare tes prochaines candidatures{% else %}Lance ta première recherche{% endif %}</h2>
+      <p class="muted">L'agent cherche les offres, choisit les meilleures, prépare CV et lettre, lit les formulaires et rédige les réponses. Tu relis, puis tu envoies.</p>
+    </div>
+    <form method="post" action="/express/preparer" class="next__go">
+      <input type="hidden" name="chercher" value="1">
+      <button class="btn btn--primary btn--big" type="submit">Lancer ma recherche</button>
+      <details class="next__opts">
+        <summary>Options</summary>
+        <label>Candidatures à préparer <select name="n">{% for k in [5, 10, 15, 20, 30] %}<option {% if k == 10 %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+        <label>Score minimum <select name="score_min">{% for k in [50, 60, 70, 80] %}<option {% if k == 60 %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+      </details>
+    </form>
+  {% endif %}
+</section>
+
+{% if steps_left %}
+<section class="panel setup">
+  <header class="panel__head"><h2>Premiers pas</h2><span class="muted small">{{ steps|selectattr("done")|list|length }}/{{ steps|length }} faits</span></header>
+  <ol class="setup__list">
+    {% for st in steps %}
+    <li class="{{ 'is-done' if st.done }}{{ ' is-opt' if st.optional }}">
+      <span class="setup__mark" aria-hidden="true"></span>
+      <span class="setup__label">{{ st.label }}{% if st.done %}<span class="sr-only"> (fait)</span>{% endif %}</span>
+      {% if not st.done and st.url and st.cta %}<a class="btn btn--small" href="{{ st.url }}">{{ st.cta }}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if xstate.results and not xstate.running %}
+<section class="panel">
+  <header class="panel__head"><h2>Dernier passage</h2><a href="/express">Revoir et envoyer</a></header>
+  <ul class="batch__results">
+    {% for r in xstate.results %}<li><a href="/offres/{{ r.id }}">{{ r.title }}</a> <span class="muted small">{{ r.company or "" }}</span>
+      <span class="small {{ 'ok-text' if r.etat in ['prête', 'confirmée'] else 'err' if r.etat in ['erreur', 'à vérifier', 'à corriger'] else 'muted' }}">{{ r.etat }}{% if r.message %} : {{ r.message }}{% endif %}</span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <section class="funnel" aria-label="Où en sont tes candidatures">
   {% set stages = [
     ("Détectées", stats.detected, "/offres?tout=1", "toutes sources confondues"),
     ("Pertinentes", stats.relevant, "/offres", "très pertinentes et pertinentes"),
     ("Préparées", stats.prepared, "/offres?statut=preparees", "dossiers à relire ou prêts"),
-    ("Envoyées", stats.sent, "/offres?statut=envoyees", stats.waiting ~ " en attente de réponse"),
-    ("Entretiens", stats.interviews, "/offres?statut=Entretien", stats.refused ~ " refus"),
+    ("Envoyées", stats.sent, "/candidatures", stats.waiting ~ " en attente de réponse"),
+    ("Entretiens", stats.interviews, "/candidatures", stats.refused ~ " refus"),
   ] %}
   {% for label, val, url, hint in stages %}
   <a class="funnel__step" href="{{ url }}" data-funnel="{{ val }}" data-funnel-max="{{ stats.detected or 1 }}">
@@ -35,56 +93,28 @@
   {% endfor %}
 </section>
 
-{% if missing %}
-{% set qlabels = {"autorise_a_travailler_en_france": "autorisation de travail", "convention_de_stage_possible": "convention de stage",
-                   "gratification_souhaitee": "gratification souhaitée", "comment_avez_vous_connu_l_offre": "comment tu as connu l'offre"} %}
-<p class="notice">Il manque {{ missing|length }} réponse{{ "s" if missing|length > 1 }} aux questions des formulaires : {% for m in missing %}{{ qlabels.get(m, m|replace("_", " ")) }}{{ ", " if not loop.last }}{% endfor %}.
-  Elles te seront demandées avant chaque formulaire. <a href="/profil#s-questions">Compléter maintenant</a></p>
-{% endif %}
-
 <div class="home">
   <section class="panel panel--flush">
-    <header class="panel__head"><h2>À regarder en premier</h2><a href="/offres">Toutes les offres</a></header>
+    <header class="panel__head"><h2>Les meilleures offres du moment</h2><a href="/offres">Toutes les offres</a></header>
     {% if top %}
       <ul class="cards">{% for o in top %}{{ offer_card(o) }}{% endfor %}</ul>
     {% else %}
       <div class="emptystate">
         <p><b>Aucune offre pertinente en attente.</b></p>
-        <p class="muted">Lance une recherche, suis plus d'entreprises dans <a href="/sources">Sources</a>, ou envoie une offre vue sur LinkedIn avec le favori (page <a href="/offres/nouvelle">Ajouter une offre</a>).</p>
+        <p class="muted">Lance une recherche. Pour trouver plus d'offres : connecte Adzuna dans <a href="/reglages#cles">Réglages</a>,
+          suis des entreprises dans <a href="/sources">Sources</a>, ou envoie une offre vue sur LinkedIn avec le favori (<a href="/offres/nouvelle">Ajouter une offre</a>).</p>
       </div>
     {% endif %}
   </section>
 
   <aside class="side">
-    <section class="panel express" data-batch>
-      <h2>Candidature express</h2>
-      {% if xstate.running %}
-        <p><b>{{ xstate.phase|capitalize }}</b> : <span data-batch-progress>{{ xstate.done }}/{{ xstate.total }}</span></p>
-        <p class="muted small" data-batch-current>{{ xstate.current }}</p>
-        <form method="post" action="/express/arreter"><button class="btn btn--small btn--ghost" type="submit">Arrêter après celle-ci</button></form>
-      {% else %}
-        <p class="muted">L'agent choisit tes meilleures offres, prépare CV et lettre, lit chaque formulaire et rédige les réponses. Tu relis, puis un clic envoie tout.</p>
-        <form method="post" action="/express/preparer" class="express__form">
-          <div class="express__row">
-            <label class="batch__n">Offres <select name="n">{% for k in [5, 10, 15, 20] %}<option {% if k == 10 %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
-            <label class="batch__n">Score mini <select name="score_min">{% for k in [50, 60, 70, 80] %}<option {% if k == 60 %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
-          </div>
-          <label class="check"><input type="checkbox" name="chercher" value="1" checked> Lancer d'abord une recherche</label>
-          <button class="btn btn--primary" type="submit">Trouver et préparer</button>
-        </form>
-        {% if xstate.results %}
-          <ul class="batch__results">
-            {% for r in xstate.results %}<li><a href="/offres/{{ r.id }}">{{ r.title }}</a> <span class="small {{ 'ok-text' if r.etat in ['prête', 'confirmée'] else 'muted' }}">{{ r.etat }}{% if r.message %} : {{ r.message }}{% endif %}</span></li>{% endfor %}
-          </ul>
-        {% endif %}
-      {% endif %}
-      <a class="btn express__go" href="/express">Revoir et envoyer{% if n_to_send %} ({{ n_to_send }}){% endif %}</a>
-    </section>
-
-    {% if todo %}
+    {% if missing %}
+    {% set qlabels = {"autorise_a_travailler_en_france": "autorisation de travail", "convention_de_stage_possible": "convention de stage",
+                       "gratification_souhaitee": "gratification souhaitée", "comment_avez_vous_connu_l_offre": "comment tu as connu l'offre"} %}
     <section class="panel">
-      <h2>En préparation</h2>
-      <ul class="olist">{% for o in todo %}<li class="orow"><a class="orow__title" href="/offres/{{ o.id }}#candidature">{{ o.title }}</a><span class="orow__meta">{{ o.company or "Entreprise inconnue" }}</span><span class="orow__status">{{ o.status }}</span></li>{% endfor %}</ul>
+      <h2>À compléter une fois</h2>
+      <p class="muted small">Ces questions reviennent dans presque tous les formulaires : {% for m in missing %}{{ qlabels.get(m, m|replace("_", " ")) }}{{ ", " if not loop.last }}{% endfor %}.</p>
+      <a class="btn btn--small" href="/profil#s-questions">Répondre</a>
     </section>
     {% endif %}
 
@@ -97,34 +127,10 @@
     {% endif %}
 
     <section class="panel">
-      <h2>Pertinence des offres</h2>
-      <ul class="bars">
-        {% set total = stats.by_cat.values()|sum or 1 %}
-        {% for c in CATEGORIES %}
-        <li>
-          <a href="/offres?cat={{ c|urlencode }}">{{ c }}</a>
-          <progress class="bar bar--{{ loop.index }}" max="{{ total }}" value="{{ stats.by_cat[c] }}"></progress>
-          <span class="num">{{ stats.by_cat[c] }}</span>
-        </li>
-        {% endfor %}
-      </ul>
+      <h2>Ajouter une offre vue ailleurs</h2>
+      <p class="muted small">Un lien, ou le favori « Envoyer à l'agent » depuis LinkedIn, Indeed, Welcome to the Jungle…</p>
+      <a class="btn btn--small" href="/offres/nouvelle">Ajouter une offre</a>
     </section>
   </aside>
 </div>
-
-<details class="panel runs">
-  <summary><h2>Dernières recherches</h2><span class="muted small">{% if runs %}{{ runs[0].started_at|fr_datetime }}{% else %}aucune pour l'instant{% endif %}</span></summary>
-  {% if runs %}
-  <table class="table">
-    <thead><tr><th>Source</th><th>Quand</th><th>Résultat</th><th class="num">Nouvelles</th></tr></thead>
-    <tbody>
-    {% for r in runs %}
-      <tr><td>{{ r.source }}</td><td class="nowrap">{{ r.started_at|fr_datetime }}</td>
-        <td>{% if r.ok %}<span class="ok">ok</span>{% else %}<span class="err">erreur</span>{% endif %} {{ r.message }}</td>
-        <td class="num">{{ r.new }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-</details>
 {% endblock %}

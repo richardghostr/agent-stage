@@ -32,6 +32,19 @@ def secret(name: str) -> str | None:
     return value or None
 
 
+def set_secret(name: str, value: str) -> None:
+    """Écrit un secret dans .env (créé si besoin) et le rend actif tout de suite. Jamais en base ni dans les journaux."""
+    from dotenv import set_key
+
+    env = ROOT / ".env"
+    if not env.exists():
+        example = ROOT / ".env.example"
+        env.write_text(example.read_text(encoding="utf-8") if example.exists() else "", encoding="utf-8")
+    value = (value or "").strip().strip('"').strip("'")
+    set_key(str(env), name, value, quote_mode="never")
+    os.environ[name] = value
+
+
 def read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}

@@ -142,13 +142,13 @@
     <thead><tr><th>Source</th><th>Accès</th><th>Dernier passage</th><th></th></tr></thead>
     <tbody>
       <tr><td><strong>Adzuna</strong><div class="muted small">API officielle, des milliers d'annonces, extrait de description</div></td>
-        <td>{% if secrets.ADZUNA_APP_ID and secrets.ADZUNA_APP_KEY %}<span class="ok">clés présentes</span>{% else %}<span class="err">clés manquantes dans .env</span>{% endif %}</td>
+        <td>{% if secrets.ADZUNA_APP_ID and secrets.ADZUNA_APP_KEY %}<span class="ok">clés présentes</span>{% else %}<a class="err" href="/reglages#cles">à connecter dans Réglages</a>{% endif %}</td>
         <td>{{ last_run("adzuna") }}</td><td class="nowrap">{{ actions("adzuna", cfg.adzuna and cfg.adzuna.active) }}</td></tr>
       <tr><td><strong>France Travail</strong><div class="muted small">API officielle, surtout utile pour l'alternance</div></td>
-        <td>{% if secrets.FT_CLIENT_ID and secrets.FT_CLIENT_SECRET %}<span class="ok">identifiants présents</span>{% else %}<span class="err">identifiants manquants dans .env</span>{% endif %}</td>
+        <td>{% if secrets.FT_CLIENT_ID and secrets.FT_CLIENT_SECRET %}<span class="ok">identifiants présents</span>{% else %}<a class="err" href="/reglages#cles">à connecter dans Réglages</a>{% endif %}</td>
         <td>{{ last_run("france-travail") }}</td><td class="nowrap">{{ actions("france-travail", cfg.france_travail and cfg.france_travail.active) }}</td></tr>
       <tr><td><strong>Alertes e-mail</strong><div class="muted small">LinkedIn, Welcome to the Jungle, Indeed, JobTeaser : lecture de tes e-mails d'alerte</div></td>
-        <td>{% if secrets.GMAIL_ADRESSE and secrets.GMAIL_MOT_DE_PASSE_APPLICATION %}<span class="ok">Gmail configuré</span>{% else %}<span class="err">Gmail non configuré dans .env</span>{% endif %}</td>
+        <td>{% if secrets.GMAIL_ADRESSE and secrets.GMAIL_MOT_DE_PASSE_APPLICATION %}<span class="ok">Gmail configuré</span>{% else %}<a class="err" href="/reglages#cles">à connecter dans Réglages</a>{% endif %}</td>
         <td>{{ last_run("email") }}</td><td class="nowrap">{{ actions("email", cfg.alertes_email and cfg.alertes_email.active) }}</td></tr>
     </tbody>
   </table>

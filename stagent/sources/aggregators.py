@@ -84,7 +84,7 @@ def _ft_token(http: Http) -> str:
     url = "https://entreprise.francetravail.fr/connexion/oauth2/access_token"
     data = None
     # Certaines applications n'ont que le scope « api_offresdemploiv2 » : on réessaie sans « o2dsoffre ».
-    for scope in ("api_offresdemploiv2 o2dsoffre", "api_offresdemploiv2"):
+    for scope in ("api_offresdemploiv2 o2dsoffre", "api_offresdemploiv2", f"api_offresdemploiv2 o2dsoffre application_{cid}"):
         r = http.client.post(url, params={"realm": "/partenaire"},
                              data={"grant_type": "client_credentials", "client_id": cid, "client_secret": secret, "scope": scope})
         if r.status_code == 200:
@@ -102,8 +102,10 @@ def _ft_token(http: Http) -> str:
                               "dans .env (sans espace ni guillemet) et que ton application est bien active sur francetravail.io")
         raise SourceError(f"France Travail refuse la connexion ({code}{' : ' + err['error_description'] if err.get('error_description') else ''})")
     if data is None:
-        raise SourceError("France Travail : ton application n'est pas abonnée à l'API « Offres d'emploi v2 ». "
-                          "Sur francetravail.io, ouvre ton application et ajoute cette API, puis réessaie")
+        raise SourceError("France Travail refuse l'accès aux offres (invalid_scope) : l'application dont viennent FT_CLIENT_ID "
+                          "et FT_CLIENT_SECRET n'est pas (encore) abonnée à l'API « Offres d'emploi ». Sur francetravail.io > "
+                          "Mon espace > tes applications : vérifie que c'est la même application que dans .env, qu'elle est "
+                          "abonnée à « Offres d'emploi » et que l'abonnement est validé (il peut prendre un moment)")
     _FT_TOKEN.update(token=data["access_token"], exp=time.time() + int(data.get("expires_in", 1400)))
     return str(_FT_TOKEN["token"])
 

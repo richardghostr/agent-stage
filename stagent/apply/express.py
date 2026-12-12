@@ -26,7 +26,30 @@ state: dict = {"running": False, "phase": "", "total": 0, "done": 0, "current": 
 _lock = threading.Lock()
 
 
-def _candidates(n: int, min_score: int) -> list[Offer]:
+def _resolve_aggregated(offers: list[Offer], limit: int = 30, http=None) -> int:
+    """Annonces Adzuna & co : suit « Postuler » jusqu'au formulaire de l'employeur et le garde comme lien de candidature."""
+    from ..sources import link
+    from ..sources.base import Http
+
+    http = http or Http(delay=1.0, retries=0)
+    n = 0
+    for o in offers[:limit]:
+        if state.get("stop"):
+            break
+        state["current"] = f"lien réel : {o.title}"
+        final = link.resolve_apply(http, o.url)
+        if final:
+            with db.session() as s:
+                row = s.get(Offer, o.id)
+                row.apply_url = final
+                s.add(row)
+                db.log(s, "lien de candidature", f"offre {o.id} : suivi depuis {o.source}")
+                s.commit()
+            n += 1
+    return n
+
+
+def _candidates(n: int, min_score: int, resolve: bool = True, http=None) -> list[Offer]:
     with db.session() as s:
         applied_companies = {o.company for o in s.exec(select(Offer).where(Offer.status.in_(list(APPLIED)))) if o.company}
         rows = s.exec(select(Offer).where(Offer.category.in_(["Très pertinente", "Pertinente"]), Offer.expired == False,  # noqa: E712
@@ -34,6 +57,11 @@ def _candidates(n: int, min_score: int) -> list[Offer]:
                                                             "En attente de validation", "Prête à envoyer"]),
                                           col(Offer.score) >= min_score)
                       .order_by(col(Offer.score).desc(), col(Offer.first_seen).desc())).all()
+    if resolve:
+        relayed = [o for o in rows if not o.apply_url and filler.target(o.url, None, o.source).blocked
+                   and any(a in (o.url or "") for a in filler.AGGREGATORS)]
+        if relayed and _resolve_aggregated(relayed[: n * 2], http=http):
+            return _candidates(n, min_score, resolve=False)
     out = []
     for o in rows:
         t = filler.target(o.url, o.apply_url, o.source)
@@ -45,7 +73,7 @@ def _candidates(n: int, min_score: int) -> list[Offer]:
     return out
 
 
-def start_prepare(n: int = 10, min_score: int = 60, search_first: bool = False, client=None, wait: bool = False) -> bool:
+def start_prepare(n: int = 10, min_score: int = 60, search_first: bool = False, client=None, wait: bool = False, http=None) -> bool:
     if not _lock.acquire(blocking=False):
         return False
     state.update(running=True, phase="recherche" if search_first else "préparation", total=0, done=0, current="", results=[], stop=False)
@@ -55,7 +83,7 @@ def start_prepare(n: int = 10, min_score: int = 60, search_first: bool = False, 
             if search_first:
                 state["current"] = "recherche des nouvelles offres"
                 pipeline.collect()
-            todo = _candidates(n, min_score)
+            todo = _candidates(n, min_score, http=http)
             state.update(phase="préparation", total=len(todo))
             for o in todo:
                 if state["stop"]:

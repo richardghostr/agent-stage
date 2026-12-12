@@ -130,7 +130,9 @@ Page **Offres** > **Ajouter une offre** :
 - **Colle le lien** d'une annonce : l'agent lit l'offre (API de la plateforme ou fiche structurée schema.org de la page), la note et l'ajoute.
 - **Favori « Envoyer à l'agent »** : fais glisser le bouton dans ta barre de favoris. Sur LinkedIn, Indeed ou tout autre site, ouvre l'offre et clique sur le favori : la page que *tu* regardes arrive pré-remplie dans l'agent, tu vérifies et tu ajoutes. Ces sites interdisant la collecte automatique, l'agent ne les télécharge jamais lui-même.
 
-### 4.2 Clés et mots de passe : le fichier `.env`
+### 4.2 Clés et mots de passe
+
+Le plus simple : **Réglages > Connexions**. Colle tes clés Adzuna, France Travail ou Gmail, clique sur **Connecter** : elles sont enregistrées dans `.env`, la source est activée et testée. Le détail ci-dessous sert si tu préfères éditer le fichier.
 
 Les sources suivantes demandent une clé. Crée ton fichier `.env` à partir du modèle :
 
@@ -176,6 +178,12 @@ Rien n'est envoyé sur Internet : le modèle tourne sur ta machine.
 ---
 
 ## 6. Utilisation au quotidien
+
+L'interface tient en cinq onglets : **Accueil**, **Offres**, **Candidatures**, **Profil**, **Réglages**.
+
+- **Accueil** : la prochaine chose à faire (une seule), le bouton **Lancer ma recherche** (chercher, préparer les meilleures offres, lire leurs formulaires), et la liste **Premiers pas** tant que l'outil n'est pas prêt (Adzuna, entreprises suivies, première recherche…).
+- **Candidatures** : un tableau en colonnes (à préparer, à relire, prêtes, envoyées, entretiens, refus). Fais glisser une carte pour la changer d'étape ; une candidature faite à la main se dépose dans « Envoyées ».
+- **Réglages** : ce que tu cherches, où chercher, connexions (clés), espaces candidats, IA locale, rythme d'envoi.
 
 1. **Tableau de bord** : le parcours de tes candidatures (détectées, pertinentes, préparées, envoyées, entretiens), les offres à regarder en premier, les relances. Les recherches tournent toutes les 4 heures (réglable dans **Critères**). Tu peux aussi cliquer sur **Lancer une recherche** (ou touche <kbd>R</kbd>) : la progression de chaque source s'affiche en direct.
 2. **Préparer mes candidatures** (tableau de bord) : choisis combien, l'agent prépare en arrière-plan le dossier des meilleures offres qui n'en ont pas. Tu relis et valides chacun ensuite. Rien n'est envoyé.

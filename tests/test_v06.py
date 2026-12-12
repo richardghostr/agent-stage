@@ -222,7 +222,7 @@ def test_dashboard_links_show_same_offers_as_counts(workspace, monkeypatch):
         r = c.get("/offres?statut=Entretien")
         assert "Stage Data 2" in r.text
         home = c.get("/").text
-        assert "/offres?statut=preparees" in home and "/offres?statut=envoyees" in home
+        assert "/offres?statut=preparees" in home and "/candidatures" in home
 
 
 def test_company_list_import(workspace):
@@ -251,3 +251,49 @@ Initech : initech.fr
     with client() as c:
         page = c.get("/sources").text
         assert "À surveiller" in page and "Initech" in page and "Globex" in page
+
+
+def test_settings_keys_board_and_setup(workspace, monkeypatch):
+    from stagent.sources import aggregators as agg
+    p = yaml.safe_load(config.PROFILE_FILE.read_text(encoding="utf-8"))
+    p["identite"]["email"] = "camille@exemple.test"
+    config.PROFILE_FILE.write_text(yaml.safe_dump(p, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setattr(agg, "adzuna", lambda http, s: [])
+    with client() as c:
+        home = c.get("/").text
+        assert "Premiers pas" in home and "Lancer ma recherche" in home and "Connecter Adzuna" in home
+        page = c.get("/reglages").text
+        assert "Adzuna" in page and "Obtenir les clés" in page
+        r = c.post("/reglages/cles", data={"groupe": "adzuna", "ADZUNA_APP_ID": "abc123", "ADZUNA_APP_KEY": "secretkey99"}, follow_redirects=False)
+        assert r.status_code == 303 and "ok=" in r.headers["location"], r.headers["location"]
+        env = (config.ROOT / ".env").read_text(encoding="utf-8")
+        assert "ADZUNA_APP_ID=abc123" in env and "ADZUNA_APP_KEY=secretkey99" in env
+        assert sources.configured()["adzuna"]["active"] is True
+        assert "secretkey99" not in c.get("/reglages").text  # jamais réaffichée en entier
+        r = c.post("/reglages/envoi", data={"max": "35", "pause": "30", "ia": "1"}, follow_redirects=False)
+        assert config.read_yaml(config.APP_FILE)["candidature"]["max_envois_par_jour"] == 35
+        oid = pipeline.add_manual("Stage Data", "Acme", "Paris", None, "x")
+        r = c.post("/candidatures/deplacer", data={"oid": oid, "colonne": "envoyees"}, follow_redirects=False)
+        assert r.status_code == 303
+        with db.session() as s:
+            assert s.get(Offer, oid).status == "Envoyée"
+        r = c.post("/candidatures/deplacer", data={"oid": oid, "colonne": "pretes"}, follow_redirects=False)
+        assert "info=" in r.headers["location"]  # colonne remplie par l'agent seulement
+        board = c.get("/candidatures").text
+        assert "Stage Data" in board and "Entretiens" in board
+
+
+def test_resolve_adzuna_link_to_employer():
+    def handler(req):
+        u = str(req.url)
+        if u.startswith("https://www.adzuna.fr/land/ad/1"):
+            return httpx.Response(302, headers={"Location": "https://jobs.lever.co/acme/abc"})
+        if u.startswith("https://www.adzuna.fr/details/2"):
+            return httpx.Response(200, text='<html><body><a href="/land/ad/1?v=2">Postuler</a></body></html>')
+        if u.startswith("https://jobs.lever.co/acme/abc"):
+            return httpx.Response(200, text="<html>offre</html>")
+        return httpx.Response(404)
+    http = Http(httpx.Client(transport=httpx.MockTransport(handler)), delay=0, retries=0)
+    assert link.resolve_apply(http, "https://www.adzuna.fr/land/ad/1?se=x") == "https://jobs.lever.co/acme/abc"
+    assert link.resolve_apply(http, "https://www.adzuna.fr/details/2") == "https://jobs.lever.co/acme/abc"
+    assert link.resolve_apply(http, "https://www.adzuna.fr/details/404") is None
