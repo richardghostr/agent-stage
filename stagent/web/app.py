@@ -548,10 +548,11 @@ def register(app: FastAPI) -> None:
             if not o:
                 raise HTTPException(404, "Offre introuvable")
             o.apply_url = url
+            offer_url, source = o.url, o.source  # lus avant le commit : l'objet n'est plus utilisable après
             s.add(o)
             db.log(s, "lien de candidature", f"offre {oid}")
             s.commit()
-        tgt = filler.target(o.url, url, o.source)
+        tgt = filler.target(offer_url, url, source)
         msg = (f"Lien enregistré, mais : {tgt.blocked}." if tgt.blocked else
                "Lien enregistré. Clique sur « Analyser le formulaire » pour que l'agent le lise.")
         return back(retour or f"/offres/{oid}#envoi", msg, "info" if tgt.blocked else "ok")

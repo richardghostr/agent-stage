@@ -118,3 +118,18 @@ def test_aggregator_pages_are_never_submitted(workspace):
     assert state == "à finir toi-même" and "CV" in msg  # formulaire d'alerte : aucun clic
     with db.session() as s:
         assert s.get(Offer, oid).status != "Envoyée"
+
+
+def test_paste_real_apply_link(workspace):
+    from stagent import pipeline
+    oid = pipeline.add_manual("Stage Data", "Acme", "Paris", "https://www.adzuna.fr/land/ad/1", "x")
+    with TestClient(create_app(with_scheduler=False), headers={"Sec-Fetch-Site": "same-origin"}) as c:
+        r = c.post(f"/offres/{oid}/lien-candidature", data={"url": "https://jobs.lever.co/acme/abc", "retour": "/express"},
+                   follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"].startswith("/express?ok=")
+        r = c.post(f"/offres/{oid}/lien-candidature", data={"url": "pas un lien"}, follow_redirects=False)
+        assert "err=" in r.headers["location"]
+    with db.session() as s:
+        assert s.get(Offer, oid).apply_url == "https://jobs.lever.co/acme/abc"
+    from stagent.apply import filler
+    assert filler.target("https://www.adzuna.fr/land/ad/1", "https://jobs.lever.co/acme/abc", "adzuna").blocked is None
