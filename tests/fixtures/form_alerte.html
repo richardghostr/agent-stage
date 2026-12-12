@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Stage Data Scientist – Agrégateur d'exemple</title></head>
+<body>
+<!-- Page d'un agrégateur fictif : l'annonce et un formulaire d'alerte e-mail, mais PAS de formulaire de candidature. -->
+<h1>Stage Data Scientist</h1><p>Annonce relayée. Postulez sur le site de l'entreprise.</p>
+<form onsubmit="window.alerte = (window.alerte || 0) + 1; return false;">
+  <label for="mail">Votre e-mail *</label><input id="mail" type="email" required>
+  <button type="submit" class="btn w-full">Créer mon alerte</button>
+</form>
+</body></html>

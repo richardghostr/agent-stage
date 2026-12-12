@@ -264,8 +264,13 @@ def blockers(fields: list[dict] | list[fl.Field], captcha: bool, login: bool, su
         out.append("CAPTCHA sur la page : tu cliques toi-même sur « Envoyer »")
     if not fields:
         out.append("aucun champ trouvé (formulaire derrière un bouton « Postuler » ?)")
-    elif submit_count < 1:
-        out.append("bouton d'envoi introuvable")
+    else:
+        if submit_count < 1:
+            out.append("bouton d'envoi introuvable")
+        # Garde-fou : sans champ pour joindre le CV, ce n'est probablement pas un formulaire de candidature
+        # (inscription à une alerte, newsletter, recherche…). L'agent n'y clique jamais.
+        if not any(get(f, "type") == "file" and get(f, "key") in ("resume_file", "cover_file") for f in fields):
+            out.append("aucun champ pour joindre le CV : ce n'est sans doute pas le formulaire de candidature")
     for f in fields:
         if not get(f, "required"):
             continue
@@ -283,6 +288,24 @@ def sent_today() -> int:
         return len(s.exec(select(ApplicationRun).where(ApplicationRun.mode == "envoi auto", ApplicationRun.state == "confirmée",
                                                        ApplicationRun.started_at >= start)).all())
 
+
+# Choisit le bouton d'envoi du même formulaire que le champ CV ; à défaut, le plus proche dans la page.
+PICK_SUBMIT_JS = """(cvId) => {
+  const cv = document.querySelector(`[data-agent-id="${cvId}"]`);
+  const all = [...document.querySelectorAll('[data-agent-submit]')];
+  if (!cv || !all.length) return all.length ? all[0].dataset.agentSubmit : null;
+  const form = cv.closest('form');
+  if (form) {
+    const inForm = all.filter((b) => b.form === form || form.contains(b));
+    if (inForm.length) return inForm[inForm.length - 1].dataset.agentSubmit;
+  }
+  // Pas de <form> (formulaires React) : le bouton qui partage le plus proche conteneur avec le champ CV.
+  for (let box = cv.parentElement; box; box = box.parentElement) {
+    const hit = all.find((b) => box.contains(b));
+    if (hit) return hit.dataset.agentSubmit;
+  }
+  return null;
+}"""
 
 SUBMIT_ERRORS_JS = """() => {
   const bad = [...document.querySelectorAll('[aria-invalid="true"], input:invalid, textarea:invalid, select:invalid')]
@@ -319,8 +342,17 @@ def submit(offer_id: int, pw_factory=None, client=None, accept_consent: bool = F
                     state, message = "à finir toi-même", " ; ".join(why[:4])
                 else:
                     baseline = filler.confirmation(page)
-                    frame = max(page.frames, key=lambda fr: sum(1 for f in res.fields if page.frames.index(fr) == f.frame))
-                    frame.locator('[data-agent-submit="0"]').first.click(timeout=10_000)
+                    cv = next(f for f in res.fields if f.type == "file" and f.key in ("resume_file", "cover_file"))
+                    frame = page.frames[cv.frame] if cv.frame < len(page.frames) else page.main_frame
+                    # Bouton d'envoi du formulaire qui contient le CV (pas un autre bouton de la page).
+                    btn_id = frame.evaluate(PICK_SUBMIT_JS, cv.agent_id)
+                    if btn_id is None:
+                        raise ApplyError("bouton d'envoi du formulaire de candidature introuvable")
+                    btn = frame.locator(f'[data-agent-submit="{btn_id}"]').first
+                    try:
+                        btn.click(timeout=6_000)
+                    except Exception:  # noqa: BLE001 - bouton masqué (bandeau cookies, superposition) : envoi du formulaire lui-même
+                        btn.evaluate("b => (b.form && b.form.requestSubmit) ? b.form.requestSubmit(b) : b.click()")
                     state, message = "à vérifier", "aucune confirmation affichée après l'envoi"
                     for _ in range(int(wait_s * 2)):
                         page.wait_for_timeout(500)
@@ -343,9 +375,12 @@ def submit(offer_id: int, pw_factory=None, client=None, accept_consent: bool = F
                     pass
             finally:
                 ctx.close()
+    except ApplyError as exc:
+        state, message = "à finir toi-même", str(exc)
     except Exception as exc:  # noqa: BLE001
         log.exception("envoi automatique impossible")
-        state, message = "erreur", f"{type(exc).__name__}: {exc}"[:300]
+        first = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        state, message = "erreur", f"{type(exc).__name__} : {first}"[:200]
     _update(run_id, state=state, message=message, confirmation=confirm)
     with db.session() as s:
         if state == "confirmée":

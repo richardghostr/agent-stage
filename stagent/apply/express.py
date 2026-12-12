@@ -105,6 +105,8 @@ def review_item(oid: int) -> dict:
     else:
         why = runner.blockers(fields, run.captcha, run.login, 0 if "Bouton d'envoi introuvable" in (run.message or "") else 1)
     tgt = filler.target(o.url, o.apply_url, o.source)
+    if tgt.blocked or not tgt.url:
+        why = [tgt.blocked or "pas de lien de candidature"]
     return {"offer": o, "run": run, "fields": fields, "blockers": why, "target": tgt, "docs": docs,
             "proposed": [f for f in fields if f.get("status") == "proposé" and f.get("type") not in ("select", "radio")],
             "auto": not why, "semi": bool(why) and all("CAPTCHA" in w for w in why)}

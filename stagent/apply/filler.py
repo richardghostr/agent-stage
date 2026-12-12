@@ -29,6 +29,16 @@ BLOCKED = {
     "successfactors": "SuccessFactors exige la création d'un compte candidat",
 }
 
+# Agrégateurs : la page relaie l'annonce, le vrai formulaire est ailleurs (site de l'entreprise ou autre job board).
+# L'agent n'y remplit rien : un formulaire trouvé sur ces pages (alerte e-mail, recherche…) n'est pas une candidature.
+AGGREGATORS = {
+    "adzuna.": "annonce relayée par Adzuna : ouvre-la et suis « Postuler » jusqu'au site de l'entreprise, puis colle ce lien dans la fiche",
+    "francetravail.fr": "annonce France Travail : la candidature se fait sur leur site (compte) ou chez l'employeur",
+    "jooble.": "annonce relayée par Jooble",
+    "optioncarriere.": "annonce relayée par Optioncarrière",
+    "jobijoba.": "annonce relayée par Jobijoba",
+}
+
 CONFIRM = re.compile(
     r"(thank you for (your )?appl|application (has been )?(submitted|received)|we('ve| have) received your application|"
     r"merci pour votre candidature|votre candidature a (bien )?ete (envoyee|transmise|recue|enregistree)|candidature (envoyee|transmise|recue)|"
@@ -50,6 +60,9 @@ def target(offer_url: str, apply_url: str | None, source: str) -> Target:
         return Target(None, "inconnue", "aucun lien de candidature : ajoute-le dans la fiche de l'offre")
     host = (urlparse(url).hostname or "").lower()
     for dom, why in BLOCKED.items():
+        if dom in host:
+            return Target(url, dom.split(".")[0], why)
+    for dom, why in AGGREGATORS.items():
         if dom in host:
             return Target(url, dom.split(".")[0], why)
     if "lever.co" in host:

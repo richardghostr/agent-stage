@@ -538,6 +538,24 @@ def register(app: FastAPI) -> None:
             s.commit()
         return back(f"/offres/{oid}", f"Statut : {status}")
 
+    @app.post("/offres/{oid}/lien-candidature")
+    def offer_apply_url(oid: int, url: str = Form(...), retour: str = Form("")):
+        url = url.strip()
+        if not re.match(r"https?://", url):
+            return back(retour or f"/offres/{oid}#envoi", "Colle une adresse complète (https://…).", "err")
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404, "Offre introuvable")
+            o.apply_url = url
+            s.add(o)
+            db.log(s, "lien de candidature", f"offre {oid}")
+            s.commit()
+        tgt = filler.target(o.url, url, o.source)
+        msg = (f"Lien enregistré, mais : {tgt.blocked}." if tgt.blocked else
+               "Lien enregistré. Clique sur « Analyser le formulaire » pour que l'agent le lise.")
+        return back(retour or f"/offres/{oid}#envoi", msg, "info" if tgt.blocked else "ok")
+
     @app.post("/offres/{oid}/notes")
     def offer_notes(oid: int, notes: str = Form("")):
         with db.session() as s:

@@ -107,3 +107,14 @@ def test_express_end_to_end(workspace, monkeypatch):
 def test_daily_cap(workspace, monkeypatch):
     monkeypatch.setattr(runner, "sent_today", lambda: 999)
     assert express.start_send([1], {}, accept_consent=True, pause_s=0) == 0
+
+
+def test_aggregator_pages_are_never_submitted(workspace):
+    from stagent.apply import filler
+    t = filler.target("https://www.adzuna.fr/land/ad/123?se=x", None, "adzuna")
+    assert t.blocked and "Adzuna" in t.blocked
+    oid = ready_offer("form_alerte.html")
+    state, msg = runner.submit(oid, client=FakeLLM(), accept_consent=True, wait_s=2)
+    assert state == "à finir toi-même" and "CV" in msg  # formulaire d'alerte : aucun clic
+    with db.session() as s:
+        assert s.get(Offer, oid).status != "Envoyée"

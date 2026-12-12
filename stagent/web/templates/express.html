@@ -83,7 +83,15 @@
   <ul class="olist">
     {% for it in rest %}
     <li class="orow"><a class="orow__title" href="/offres/{{ it.offer.id }}#envoi">{{ it.offer.title }}</a>
-      <span class="orow__meta">{{ it.offer.company or "" }} : {{ it.blockers|join(" ; ") }}</span></li>
+      <span class="orow__meta">{{ it.offer.company or "" }} : {{ it.blockers|join(" ; ") }}</span>
+      {% if it.target.blocked %}
+      <form method="post" action="/offres/{{ it.offer.id }}/lien-candidature" class="xlink">
+        <input type="hidden" name="retour" value="/express">
+        <a href="{{ it.offer.url }}" target="_blank" rel="noopener noreferrer">Ouvrir l'annonce</a>
+        <input name="url" type="url" required placeholder="Lien du formulaire chez l'entreprise">
+        <button class="btn btn--small" type="submit">Utiliser</button>
+      </form>
+      {% endif %}</li>
     {% endfor %}
   </ul>
 </section>
