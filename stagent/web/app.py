@@ -32,6 +32,57 @@ HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.filters["fr_date"] = lambda d: d.strftime("%d/%m/%Y") if d else "–"
 templates.env.filters["fr_datetime"] = lambda d: d.strftime("%d/%m %H:%M") if d else "–"
+MONTHS_SHORT = ["janv.", "févr.", "mars", "avril", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+
+
+def _ago(d) -> str:
+    """« aujourd'hui », « hier », « il y a 3 j », « il y a 2 sem. »."""
+    if not d:
+        return ""
+    days = (pipeline.now().date() - d.date()).days
+    if days <= 0:
+        return "aujourd'hui"
+    if days == 1:
+        return "hier"
+    if days < 14:
+        return f"il y a {days} j"
+    if days < 60:
+        return f"il y a {days // 7} sem."
+    return f"il y a {days // 30} mois"
+
+
+def _facts(o) -> list[tuple[str, str]]:
+    """Faits clés d'une offre, tirés de l'analyse : [(icône, texte)]."""
+    try:
+        ex = json.loads(o.extracted or "{}")
+    except ValueError:
+        return []
+    out = []
+    v = lambda k: (ex.get(k) or {}).get("value") if isinstance(ex.get(k), dict) else None  # noqa: E731
+    c = v("contract")
+    if c:
+        out.append(("briefcase", str(c).capitalize()))
+    d = v("duration")
+    if d and isinstance(d, list) and d[0]:
+        out.append(("clock", f"{d[0]} mois" if d[0] == d[1] else f"{d[0]} à {d[1]} mois"))
+    st = v("start")
+    if st == "asap":
+        out.append(("calendar", "dès que possible"))
+    elif isinstance(st, str) and re.match(r"20\d\d-\d\d", st):
+        y, m = st.split("-")
+        out.append(("calendar", f"dès {MONTHS_SHORT[int(m) - 1]} {y}"))
+    r = v("remote")
+    if r:
+        out.append(("home", "télétravail " + ("complet" if r == "complet" else "partiel")))
+    return out
+
+
+templates.env.filters["ago"] = _ago
+# Libellés affichés : les statuts internes restent inchangés (base, tests, exports).
+STATUS_LABELS = {"Nouvelle offre": "Nouvelle", "À analyser": "À regarder", "Sélectionnée": "Gardée", "Candidature à préparer": "À préparer",
+                 "En attente de validation": "À relire", "Prête à envoyer": "Prête à envoyer"}
+templates.env.filters["st"] = lambda st: STATUS_LABELS.get(st, st)
+templates.env.globals["facts"] = _facts
 templates.env.globals["CATEGORIES"] = CATEGORIES
 templates.env.globals["STATUSES"] = STATUSES
 
@@ -107,7 +158,8 @@ def profile_form_page(request: Request, data: dict, onboarding: bool, notice: st
             families.setdefault(_FL[e.family], []).append(e)
     presets = json.dumps({k: d.get("intitules") for k, d in pf.DOMAINS.items()}, ensure_ascii=False).replace("</", "<\\/")
     text = config.PROFILE_FILE.read_text(encoding="utf-8") if config.PROFILE_FILE.exists() else ""
-    return render(request, "profile_form.html", nav="profile", f=pf.to_form(data, crit), onboarding=onboarding, notice=notice,
+    pct, tips = pf.completeness(data)
+    return render(request, "profile_form.html", nav="profile", f=pf.to_form(data, crit), onboarding=onboarding, notice=notice, pct=pct, tips=tips,
                   form_error=error, families=families, text=text, ia_ready=llm.Ollama().status()[0], domain_presets=presets)
 
 
@@ -192,6 +244,13 @@ def board_columns() -> list[dict]:
     return cols
 
 
+def _profile_pct() -> int:
+    try:
+        return pf.completeness(prof.load())[0]
+    except prof.ProfileError:
+        return 0
+
+
 def setup_steps() -> list[dict]:
     """« Premiers pas » : ce qui reste à faire pour que l'outil trouve et envoie des candidatures."""
     cfg = sources.configured()
@@ -202,7 +261,7 @@ def setup_steps() -> list[dict]:
         sent = s.exec(select(Offer).where(Offer.status.in_(list(APPLIED)))).first() is not None
     ia_ok = llm.Ollama().status()[0]
     return [
-        {"done": True, "label": "Créer ton profil", "url": "/profil"},
+        {"done": _profile_pct() >= 80, "label": f"Compléter ton profil ({_profile_pct()} %)", "url": "/profil", "cta": "Compléter"},
         {"done": adz, "label": "Connecter Adzuna (gratuit) pour des milliers d'offres", "url": "/reglages#cles", "cta": "Connecter"},
         {"done": n_boards >= 10, "label": f"Suivre au moins 10 entreprises ({n_boards} pour l'instant)", "url": "/sources", "cta": "Choisir"},
         {"done": searched, "label": "Lancer ta première recherche", "url": None},
@@ -214,6 +273,8 @@ def setup_steps() -> list[dict]:
 # Groupes de statuts utilisés par les chiffres de l'accueil (un clic = les mêmes offres que le chiffre).
 STATUS_GROUPS = {
     "preparees": {"label": "Toutes les candidatures préparées", "statuts": ["Candidature à préparer", "En attente de validation", "Prête à envoyer"]},
+    "gardees": {"label": "Offres gardées", "statuts": ["Sélectionnée"]},
+    "ecartees": {"label": "Offres écartées (« Pas pour moi »)", "statuts": ["Écartée"]},
     "envoyees": {"label": "Toutes les candidatures envoyées", "statuts": ["Envoyée", "Accusé de réception", "Entretien", "Refusée", "Sans réponse"]},
 }
 
@@ -420,7 +481,9 @@ def register(app: FastAPI) -> None:
                 query = query.where(Offer.status.in_(group["statuts"]))
             elif statut:
                 query = query.where(Offer.status == statut)
-            elif not tout:
+            else:
+                query = query.where(Offer.status != "Écartée")
+            if not statut and not tout:
                 query = query.where(Offer.expired == False)  # noqa: E712
             if source:
                 query = query.where(col(Offer.sources).contains(source))
@@ -509,7 +572,18 @@ def register(app: FastAPI) -> None:
                 "review": express.review_item(oid) if o.status == "Prête à envoyer" else None,
             }
         step = 4 if o.status in APPLIED else 3 if o.status == "Prête à envoyer" else 2 if docs else 1
-        return render(request, "offer.html", nav="offers", o=o, d=details, ex=extracted, history=history, step=step,
+        with db.session() as s:  # offre précédente / suivante, dans l'ordre de la liste (meilleur score d'abord)
+            ids = [r for r in s.exec(select(Offer.id).where(Offer.category != "Incompatible", Offer.expired == False,  # noqa: E712
+                                                           Offer.status.not_in(list(APPLIED) + ["Écartée"]))
+                                     .order_by(col(Offer.score).desc(), col(Offer.first_seen).desc()).limit(500))]
+            nav_ids = {}
+            if oid in ids:
+                i = ids.index(oid)
+                for key, j in (("prev", i - 1), ("next", i + 1)):
+                    if 0 <= j < len(ids):
+                        x = s.get(Offer, ids[j])
+                        nav_ids[key] = {"id": x.id, "title": x.title, "company": x.company}
+        return render(request, "offer.html", nav="offers", o=o, d=details, ex=extracted, history=history, step=step, onav=nav_ids,
                       sources=json.loads(o.sources or "[]"), same_company=same_company, already=o.status in APPLIED,
                       docs=docs, doc_flags=doc_flags, cv_info=cv_info, doc_errors=errors, ia=llm.Ollama().status() if not docs else None,
                       send=send)
@@ -616,6 +690,34 @@ def register(app: FastAPI) -> None:
             db.log(s, "statut", f"offre {oid} : {status}")
             s.commit()
         return back(f"/offres/{oid}", f"Statut : {status}")
+
+    @app.post("/offres/{oid}/tri")
+    async def offer_triage(request: Request, oid: int, action: str = Form(...)):
+        """Garder / Pas pour moi / Annuler, depuis la liste (sans rechargement) ou la fiche."""
+        with db.session() as s:
+            o = s.get(Offer, oid)
+            if not o:
+                raise HTTPException(404)
+            if o.status in APPLIED:
+                msg, ok = "Candidature déjà envoyée : le statut se change depuis le suivi.", False
+            elif action == "garder":
+                db.set_status(s, o, "Sélectionnée", "gardée depuis la liste")
+                msg, ok = "Offre gardée. Elle passera en priorité à la prochaine préparation.", True
+            elif action == "ecarter":
+                db.set_status(s, o, "Écartée", "pas pour moi")
+                msg, ok = "Offre écartée. Tu la retrouves dans « Plus de filtres » si besoin.", True
+            elif action == "annuler":
+                last = s.exec(select(StatusEvent).where(StatusEvent.offer_id == oid).order_by(col(StatusEvent.id).desc())).first()
+                prev = last.from_status if last and last.from_status and last.from_status in STATUSES else "À analyser"
+                db.set_status(s, o, prev, "annulé")
+                msg, ok = "C'est annulé.", True
+            else:
+                raise HTTPException(400)
+            status = o.status
+            s.commit()
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"ok": ok, "status": status, "message": msg})
+        return back(request.headers.get("referer") and urlparse(request.headers["referer"]).path or f"/offres/{oid}", msg, "ok" if ok else "info")
 
     @app.post("/offres/{oid}/lien-candidature")
     def offer_apply_url(oid: int, url: str = Form(...), retour: str = Form("")):

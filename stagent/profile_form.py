@@ -283,3 +283,29 @@ def criteria_from_form(form, crit: dict[str, Any]) -> dict[str, Any]:
     c["intitules_cibles"] = intitules or (dom or {}).get("intitules") or c.get("intitules_cibles") or []
     c.setdefault("preferences", {"entreprises_prioritaires": [], "entreprises_exclues": [], "secteurs_prioritaires": []})
     return c
+
+
+def completeness(p: dict[str, Any]) -> tuple[int, list[tuple[str, str, str]]]:
+    """Pourcentage de profil rempli et conseils concrets : [(ce qui manque, pourquoi ça compte, ancre)]."""
+    ident, rech = p.get("identite") or {}, p.get("recherche") or {}
+    rep = p.get("reponses_formulaires") or {}
+    projets = p.get("projets") or []
+    checks = [
+        (bool(ident.get("prenom") and ident.get("nom") and ident.get("email")), "Ton nom et ton e-mail", "obligatoires partout", "s-moi"),
+        (bool(ident.get("telephone")), "Ton téléphone", "demandé par presque tous les formulaires", "s-moi"),
+        (bool(ident.get("linkedin") or ident.get("github") or ident.get("portfolio")), "Un lien LinkedIn, GitHub ou portfolio", "les recruteurs cliquent", "s-moi"),
+        (bool(rech.get("intitule_par_defaut")), "Le poste que tu vises", "devient le titre de ton CV", "s-recherche"),
+        (bool(rech.get("disponibilite")), "Ta date de disponibilité", "comparée au début de chaque offre", "s-recherche"),
+        (any(f.get("diplome") for f in p.get("formation") or []), "Ta formation et ton diplôme", "pèse dans le score de niveau", "s-formation"),
+        (bool(p.get("experiences")) or len(projets) >= 2, "Une expérience ou au moins deux projets", "la matière de ta lettre", "s-experiences"),
+        (any(pr.get("technologies") for pr in projets), "Les technologies de tes projets", "servent à choisir les projets mis en avant", "s-projets"),
+        (any(pr.get("resultat") for pr in projets), "Un résultat chiffré sur un projet", "ce qui rend une lettre convaincante", "s-projets"),
+        (bool(p.get("competences_cv")), "Tes compétences", "comparées à chaque offre", "s-competences"),
+        (bool(p.get("langues")), "Tes langues", "souvent demandées", "s-competences"),
+        (bool((p.get("cv") or {}).get("profil")), "Le paragraphe « Profil » de ton CV", "trois lignes en haut du CV", "s-documents"),
+        (bool(p.get("lettre_base")), "Ta lettre de motivation de base", "l'agent garde ton style", "s-documents"),
+        (all(rep.get(k) for k in ("autorise_a_travailler_en_france", "convention_de_stage_possible", "gratification_souhaitee")),
+         "Les questions fréquentes des formulaires", "sinon l'envoi automatique s'arrête", "s-questions"),
+    ]
+    done = sum(1 for ok, *_ in checks if ok)
+    return round(100 * done / len(checks)), [(label, why, anchor) for ok, label, why, anchor in checks if not ok]

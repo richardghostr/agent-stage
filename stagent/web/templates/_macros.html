@@ -1,3 +1,5 @@
+{% macro icon(name, cls="") -%}<svg class="i {{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
+
 {% macro cat_badge(cat) -%}
   {%- set k = {"Très pertinente":"tp","Pertinente":"p","À examiner":"ex","Peu pertinente":"pp","Incompatible":"inc"}.get(cat or "", "none") -%}
   <span class="badge badge--{{ k }}">{{ cat or "non notée" }}</span>
@@ -15,18 +17,30 @@
   </span>
 {%- endmacro %}
 
-{% macro offer_card(o) -%}
-<li class="ocard{% if o.expired %} is-expired{% endif %}" data-offer data-href="/offres/{{ o.id }}"
+{% macro offer_card(o, triage=true) -%}
+{%- set fresh = o.first_seen and (o.first_seen|ago) in ["aujourd'hui", "hier"] -%}
+<li class="ocard{% if o.expired %} is-expired{% endif %}" data-offer data-id="{{ o.id }}" data-href="/offres/{{ o.id }}"
     data-search="{{ (o.title ~ ' ' ~ (o.company or '') ~ ' ' ~ (o.location or ''))|lower }}">
   {{ ring(o) }}
   <div class="ocard__main">
-    <a class="ocard__title" href="/offres/{{ o.id }}">{{ o.title }}</a>
+    <a class="ocard__title" href="/offres/{{ o.id }}">{{ o.title }}{% if fresh and o.status in ["Nouvelle offre", "À analyser"] %}<span class="badge-new">nouvelle</span>{% endif %}</a>
     <span class="ocard__meta"><span class="ocard__co">{{ o.company or "Entreprise inconnue" }}</span>{% if o.location %}<span class="ocard__loc">{{ o.location }}</span>{% endif %}</span>
+    {% set fx = facts(o) %}
+    {% if fx %}<ul class="facts">{% for ic, t in fx %}<li>{{ icon(ic) }}{{ t }}</li>{% endfor %}</ul>{% endif %}
   </div>
   <div class="ocard__side">
-    <span class="ocard__status">{{ o.status }}{% if o.expired %} · retirée{% endif %}</span>
-    <span class="ocard__date">{{ o.first_seen|fr_date }}</span>
+    <span class="ocard__status">{{ o.status|st }}{% if o.expired %} · retirée{% endif %}</span>
+    <span class="ocard__date">{{ (o.published_at or o.first_seen)|ago }}</span>
   </div>
+  {% if triage and o.status not in ["Envoyée", "Accusé de réception", "Entretien", "Refusée", "Sans réponse"] %}
+  <div class="ocard__tri">
+    <form method="post" action="/offres/{{ o.id }}/tri" data-tri><input type="hidden" name="action" value="{{ 'annuler' if o.status == 'Sélectionnée' else 'garder' }}">
+      <button class="tri" type="submit" aria-pressed="{{ 'true' if o.status == 'Sélectionnée' else 'false' }}" title="{{ 'Ne plus garder' if o.status == 'Sélectionnée' else 'Garder cette offre' }}"
+              aria-label="{{ 'Ne plus garder' if o.status == 'Sélectionnée' else 'Garder' }} : {{ o.title }}">{{ icon("bookmark") }}</button></form>
+    <form method="post" action="/offres/{{ o.id }}/tri" data-tri><input type="hidden" name="action" value="ecarter">
+      <button class="tri tri--no" type="submit" title="Pas pour moi" aria-label="Pas pour moi : {{ o.title }}">{{ icon("x") }}</button></form>
+  </div>
+  {% endif %}
 </li>
 {%- endmacro %}
 

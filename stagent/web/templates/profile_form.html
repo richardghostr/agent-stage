@@ -106,6 +106,14 @@
 </section>
 {% else %}
 <div class="titlebar"><h1 class="h1">Mon profil</h1></div>
+<section class="panel completeness">
+  <div class="meter"><span class="meter__v">{{ pct }} %</span>
+    <span class="meter__bar" role="progressbar" aria-valuenow="{{ pct }}" aria-valuemin="0" aria-valuemax="100" aria-label="Profil complété"><span data-meter="{{ pct }}"></span></span></div>
+  {% if tips %}
+  <p class="muted small">{% if pct >= 80 %}Ton profil est solide. Pour aller plus loin :{% else %}Ce qui renforcerait tes candidatures :{% endif %}</p>
+  <ul class="tips">{% for label, why, anchor in tips[:4] %}<li><a href="#{{ anchor }}"><svg class="i" aria-hidden="true"><use href="#i-sparkle"/></svg><span><b>{{ label }}</b> : {{ why }}</span></a></li>{% endfor %}</ul>
+  {% else %}<p class="ok-text small">Profil complet : l'agent a tout ce qu'il faut pour des candidatures soignées.</p>{% endif %}
+</section>
 
 {% set cv_file = (p.documents.cv_original.replace("\\", "/").split("/")[-1]) if p.documents and p.documents.cv_original else "" %}
 {% set nb_mots = (p.lettre_base or "").split()|length %}

@@ -154,9 +154,11 @@ document.querySelectorAll('[data-bookmarklet]').forEach((a) => a.addEventListene
   a.textContent = 'Fais-moi glisser dans ta barre de favoris';
 }));
 
-// Boutons longs (préparation d'un dossier) : désactivés pendant le traitement.
+// Boutons longs (préparation d'un dossier…) : le libellé explique l'attente, le bouton ne peut pas être recliqué.
 document.querySelectorAll('[data-busy]').forEach((b) => {
-  b.form && b.form.addEventListener('submit', () => { b.disabled = true; b.textContent = b.dataset.busy; });
+  b.form && b.form.addEventListener('submit', () => {
+    setTimeout(() => { b.disabled = true; b.classList.remove('is-busy'); b.textContent = b.dataset.busy; }, 0);
+  });
 });
 
 // Pré-remplissage en cours : recharge la fiche quand l'état change (fenêtre remplie, candidature confirmée…).
@@ -227,7 +229,7 @@ document.querySelectorAll('[data-busy]').forEach((b) => {
   const progress = form.querySelector('[data-progress]');
   const wizard = form.hasAttribute('data-wizard');
   let current = 0;
-  const show = (i) => {
+  const show = (i, scroll = true) => {
     current = Math.max(0, Math.min(steps.length - 1, i));
     if (wizard) {
       steps.forEach((s, k) => { s.hidden = k !== current; });
@@ -236,7 +238,7 @@ document.querySelectorAll('[data-busy]').forEach((b) => {
       submit.hidden = false;  // on peut enregistrer à toute étape
       submit.classList.toggle('btn--primary', current === steps.length - 1);
       progress.textContent = `Étape ${current + 1} sur ${steps.length}`;
-      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (scroll) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     links.forEach((l, k) => l.classList.toggle('is-current', k === current));
   };
@@ -254,7 +256,7 @@ document.querySelectorAll('[data-busy]').forEach((b) => {
       const k = steps.findIndex((s) => s.contains(e.target));
       if (k >= 0 && k !== current) show(k);
     }, true);
-    show(0);
+    show(0, false);
   } else {
     form.addEventListener('invalid', (e) => { const d = e.target.closest('details'); if (d) d.open = true; }, true);
     // Mode édition : la navigation suit le défilement.
@@ -336,3 +338,99 @@ document.querySelectorAll('.drop input[type=file]').forEach((inp) => {
   });
   board.querySelectorAll('[data-ring]').forEach((el) => el.style.setProperty('--v', el.dataset.ring));
 })();
+
+// ---------- Notifications (toasts) ----------
+const toast = (() => {
+  const box = document.querySelector('[data-toasts]');
+  const close = (el) => { el.classList.add('is-leaving'); setTimeout(() => el.remove(), 200); };
+  const wire = (el) => {
+    const b = el.querySelector('[data-toast-close]');
+    if (b) b.addEventListener('click', () => close(el));
+    if (el.hasAttribute('data-autoclose')) setTimeout(() => el.isConnected && close(el), 6000);
+  };
+  if (box) box.querySelectorAll('[data-toast]').forEach(wire);
+  // Le message est affiché : on le retire de l'adresse pour qu'il ne revienne pas au rechargement.
+  const u = new URL(location.href);
+  if (['ok', 'info', 'err'].some((k) => u.searchParams.has(k))) {
+    ['ok', 'info', 'err'].forEach((k) => u.searchParams.delete(k));
+    history.replaceState(null, '', u.pathname + (u.search ? u.search : '') + u.hash);
+  }
+  const icon = (n) => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  return (msg, kind = 'ok', action) => {
+    if (!box) return;
+    const el = document.createElement('div');
+    el.className = `toast toast--${kind}`;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+    if (kind !== 'err') el.setAttribute('data-autoclose', '');
+    el.innerHTML = `${icon(kind === 'ok' ? 'check' : kind === 'err' ? 'alert' : 'info')}<span></span>`
+      + (action ? '<button type="button" class="toast__action"></button>' : '')
+      + `<button type="button" class="toast__close" data-toast-close aria-label="Fermer">${icon('x')}</button>`;
+    el.querySelector('span').textContent = msg;
+    if (action) {
+      const a = el.querySelector('.toast__action');
+      a.textContent = action.label;
+      a.addEventListener('click', () => { action.run(); close(el); });
+    }
+    box.appendChild(el);
+    wire(el);
+  };
+})();
+
+// ---------- Boutons : indicateur de chargement pendant l'envoi d'un formulaire ----------
+document.addEventListener('submit', (e) => {
+  const f = e.target;
+  if (e.defaultPrevented || f.hasAttribute('data-tri')) return;
+  const b = e.submitter || f.querySelector('button[type=submit], button:not([type])');
+  if (b && b.classList.contains('btn')) { b.classList.add('is-busy'); b.setAttribute('aria-busy', 'true'); }
+});
+window.addEventListener('pageshow', () => document.querySelectorAll('.is-busy').forEach((b) => b.classList.remove('is-busy')));
+
+// ---------- Tri rapide des offres : Garder / Pas pour moi, sans rechargement ----------
+(function () {
+  const post = async (oid, action) => {
+    const body = new FormData(); body.append('action', action);
+    const r = await fetch(`/offres/${oid}/tri`, { method: 'POST', body, headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error(String(r.status));
+    return r.json();
+  };
+  const onList = () => location.pathname === '/offres' || location.pathname === '/';
+  document.addEventListener('submit', async (e) => {
+    const f = e.target.closest('[data-tri]');
+    if (!f) return;
+    e.preventDefault();
+    const card = f.closest('[data-offer]');
+    const oid = card ? card.dataset.id : f.action.match(/offres\/(\d+)/)[1];
+    const action = f.querySelector('[name=action]').value;
+    try {
+      const res = await post(oid, action);
+      if (!res.ok) { toast(res.message, 'info'); return; }
+      const btn = f.querySelector('.tri');
+      if (action === 'ecarter' && card) {
+        card.classList.add('is-gone');
+        setTimeout(() => { card.hidden = true; }, 240);
+        toast('Offre écartée.', 'ok', { label: 'Annuler', run: async () => { await post(oid, 'annuler'); card.hidden = false; card.classList.remove('is-gone'); } });
+      } else if (action === 'garder' || action === 'annuler') {
+        const kept = res.status === 'Sélectionnée';
+        if (btn) { btn.setAttribute('aria-pressed', kept ? 'true' : 'false'); btn.title = kept ? 'Ne plus garder' : 'Garder cette offre'; }
+        f.querySelector('[name=action]').value = kept ? 'annuler' : 'garder';
+        const st = card && card.querySelector('.ocard__status'); if (st) st.textContent = kept ? 'Gardée' : 'À regarder';
+        toast(kept ? 'Offre gardée : elle passera en priorité.' : 'Offre retirée de tes offres gardées.', 'ok');
+      }
+    } catch (err) {
+      toast("L'action n'a pas abouti. Recharge la page et réessaie.", 'err');
+    }
+  });
+  // Raccourcis G (garder) et X (écarter) sur l'offre sélectionnée au clavier.
+  document.addEventListener('keydown', (e) => {
+    if (!onList() || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, textarea, select')) return;
+    const sel = document.querySelector('[data-offer].is-sel');
+    if (!sel) return;
+    const k = e.key.toLowerCase();
+    const which = k === 'x' ? 'ecarter' : (k === 'g' ? null : undefined);
+    if (which === undefined) return;
+    const forms = sel.querySelectorAll('[data-tri]');
+    const f = which ? forms[1] : forms[0];
+    if (f) { e.preventDefault(); e.stopImmediatePropagation(); f.requestSubmit(); }
+  }, true);
+})();
+document.querySelectorAll('[data-meter]').forEach((el) => requestAnimationFrame(() => el.style.setProperty('--w', `${el.dataset.meter}%`)));

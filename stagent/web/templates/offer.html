@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import cat_badge, doc_form, ring %}
+{% from "_macros.html" import cat_badge, doc_form, ring, icon %}
 {% block title %}{{ o.title }} · Agent de stage{% endblock %}
 
 {% macro field_status(st) -%}
@@ -15,12 +15,22 @@
 <div class="ohead">
   <div>
     <h1 class="h1">{{ o.title }}</h1>
-    <p class="ohead__meta"><span>{{ o.company or "Entreprise inconnue" }}</span>{% if o.location %}<span>{{ o.location }}</span>{% endif %}
-      {% if o.published_at %}<span>publiée le {{ o.published_at|fr_date }}</span>{% endif %}</p>
-    <p class="ohead__links">
-      <a class="btn btn--small" href="{{ o.url }}" target="_blank" rel="noopener noreferrer">Voir l'annonce d'origine</a>
+    <ul class="facts">
+      <li>{{ icon("building") }}{{ o.company or "Entreprise inconnue" }}</li>
+      {% if o.location %}<li>{{ icon("pin") }}{{ o.location }}</li>{% endif %}
+      {% for ic, t in facts(o) %}<li>{{ icon(ic) }}{{ t }}</li>{% endfor %}
+      <li class="muted">publiée {{ (o.published_at or o.first_seen)|ago }}</li>
+    </ul>
+    <div class="ohead__links">
+      <a class="btn btn--small" href="{{ o.url }}" target="_blank" rel="noopener noreferrer">{{ icon("external") }} Voir l'annonce d'origine</a>
+      {% if o.status not in ["Envoyée", "Accusé de réception", "Entretien", "Refusée", "Sans réponse"] %}
+      <form method="post" action="/offres/{{ o.id }}/tri" class="inline"><input type="hidden" name="action" value="{{ 'annuler' if o.status in ['Sélectionnée', 'Écartée'] else 'garder' }}">
+        <button class="btn btn--small {{ 'btn--on' if o.status == 'Sélectionnée' }}" type="submit">{{ icon("bookmark") }} {{ "Gardée" if o.status == "Sélectionnée" else ("Remettre dans mes offres" if o.status == "Écartée" else "Garder") }}</button></form>
+      {% if o.status != "Écartée" %}<form method="post" action="/offres/{{ o.id }}/tri" class="inline"><input type="hidden" name="action" value="ecarter">
+        <button class="btn btn--small btn--ghost" type="submit">{{ icon("x") }} Pas pour moi</button></form>{% endif %}
+      {% endif %}
       {% if o.apply_url and o.apply_url != o.url %}<a class="btn btn--small" href="{{ o.apply_url }}" target="_blank" rel="noopener noreferrer">Page de candidature</a>{% endif %}
-    </p>
+    </div>
   </div>
   <div class="bigscore">
     {{ ring(o, "lg") }}
@@ -242,9 +252,16 @@
   </section>
 </div>
 
+{% if onav %}
+<nav class="onav" aria-label="Autres offres">
+  {% if onav.prev %}<a href="/offres/{{ onav.prev.id }}" title="{{ onav.prev.title }}">{{ icon("arrow", "flip") }}<span>{{ onav.prev.title }}</span></a>{% endif %}
+  {% if onav.next %}<a class="onav__next" href="/offres/{{ onav.next.id }}" title="{{ onav.next.title }}"><span>Offre suivante : {{ onav.next.title }}</span>{{ icon("arrow") }}</a>{% endif %}
+</nav>
+{% endif %}
+
 {# ---------- Suivi ---------- #}
 <details class="panel more suivi">
-  <summary><h2>Suivi et notes</h2><span class="muted small">{{ o.status }}</span></summary>
+  <summary><h2>Suivi et notes</h2><span class="muted small">{{ o.status|st }}</span></summary>
   <div class="grid2">
     <div>
       <form method="post" action="/offres/{{ o.id }}/statut" class="stack">

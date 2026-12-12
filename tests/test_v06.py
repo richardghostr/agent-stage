@@ -316,3 +316,31 @@ def test_criteria_page_saves_contract_zone_and_keeps_alternance(workspace):
     assert crit["zones"][0]["nom"] == "Toulouse" and crit["zones"][0]["codes_postaux"] == ["31"]
     assert crit["termes_exclus_titre"] == ["CDI"]  # « alternance » retiré : on la cherche
     assert crit["preferences"]["entreprises_prioritaires"] == ["Airbus"]
+
+
+def test_quick_triage_completeness_and_offer_navigation(workspace, monkeypatch):
+    from stagent import profile as prof, profile_form as pf
+    ids = [pipeline.add_manual(f"Stage Data {i}", f"Co{i}", "Paris", None, "x") for i in range(3)]
+    monkeypatch.setattr(pipeline, "score_all", lambda force=False: 0)
+    with db.session() as s:
+        for oid, sc in zip(ids, (90, 80, 70)):
+            o = s.get(Offer, oid)
+            o.score, o.category, o.status = sc, "Très pertinente", "À analyser"
+            s.add(o)
+        s.commit()
+    with client() as c:
+        r = c.post(f"/offres/{ids[1]}/tri", data={"action": "garder"}, headers={"Accept": "application/json"})
+        assert r.json()["status"] == "Sélectionnée"
+        r = c.post(f"/offres/{ids[2]}/tri", data={"action": "ecarter"}, headers={"Accept": "application/json"})
+        assert r.json()["status"] == "Écartée"
+        assert "Stage Data 2" not in c.get("/offres").text  # écartée : masquée
+        assert "Stage Data 2" in c.get("/offres?statut=ecartees").text
+        assert "Stage Data 1" in c.get("/offres?statut=gardees").text
+        r = c.post(f"/offres/{ids[2]}/tri", data={"action": "annuler"}, headers={"Accept": "application/json"})
+        assert r.json()["status"] == "À analyser"  # retour au statut précédent
+        page = c.get(f"/offres/{ids[0]}").text
+        assert "Offre suivante : Stage Data 1" in page
+    pct, tips = pf.completeness(prof.load())
+    assert 0 < pct <= 100 and all(len(t) == 3 for t in tips)
+    pct_empty, tips_empty = pf.completeness(pf.blank_profile())
+    assert pct_empty < pct and any("téléphone" in t[0].lower() for t in tips_empty)

@@ -9,7 +9,8 @@
 
 {# Pastilles de pertinence : un clic filtre sans tout reconfigurer #}
 <nav class="pills" aria-label="Filtrer par pertinence">
-  <a class="pill {{ 'is-on' if not f.cat and not f.tout }}" href="/offres?tri={{ f.tri }}">Toutes</a>
+  <a class="pill {{ 'is-on' if not f.cat and not f.tout and not f.statut }}" href="/offres?tri={{ f.tri }}">Toutes</a>
+  <a class="pill pill--keep {{ 'is-on' if f.statut == 'gardees' }}" href="/offres?statut=gardees&tri={{ f.tri }}">Gardées</a>
   {% for c in CATEGORIES %}
   <a class="pill pill--{{ loop.index }} {{ 'is-on' if f.cat == c }}" href="/offres?cat={{ c|urlencode }}&tri={{ f.tri }}">{{ c }}</a>
   {% endfor %}
@@ -53,5 +54,5 @@
 {% if not f.tout and not f.cat and n_incompatible %}
 <p class="muted small">{{ n_incompatible }} offre{{ "s" if n_incompatible > 1 }} incompatible{{ "s" if n_incompatible > 1 }} masquée{{ "s" if n_incompatible > 1 }}. <a href="/offres?cat=Incompatible">Les voir</a></p>
 {% endif %}
-<p class="muted small kbdhint">Astuce : <kbd>J</kbd> et <kbd>K</kbd> pour parcourir, <kbd>Entrée</kbd> pour ouvrir.</p>
+<p class="muted small kbdhint">Astuce : <kbd>J</kbd> et <kbd>K</kbd> pour parcourir, <kbd>Entrée</kbd> pour ouvrir, <kbd>G</kbd> pour garder, <kbd>X</kbd> pour écarter.</p>
 {% endblock %}

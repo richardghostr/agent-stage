@@ -26,6 +26,7 @@ STATUSES = [
     "Refusée",
     "Sans réponse",
     "Offre expirée",
+    "Écartée",  # « Pas pour moi » : masquée des listes, jamais préparée
 ]
 # Statuts où une candidature est partie : on bloque toute seconde candidature.
 APPLIED = {"Envoyée", "Accusé de réception", "Entretien", "Refusée", "Sans réponse"}

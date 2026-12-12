@@ -12,25 +12,28 @@
   <link rel="manifest" href="/static/manifest.webmanifest">
 </head>
 <body data-collecting="{{ 1 if collecting else 0 }}">
-{% set nav_items = [("home", "Accueil", "/", "M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"),
-                    ("offers", "Offres", "/offres", "M4 7h16M4 12h16M4 17h10"),
-                    ("board", "Candidatures", "/candidatures", "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"),
-                    ("profile", "Profil", "/profil", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0"),
-                    ("settings", "Réglages", "/reglages", "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 12l2-1-2-4-2 .5-1.5-1.2L15 4h-4l-.5 2.3L9 7.5 7 7 5 11l2 1v1l-2 1 2 4 2-.5 1.5 1.2L11 22h4l.5-2.3 1.5-1.2 2 .5 2-4-2-1z")] %}
+{% from "_macros.html" import icon %}
+{% include "_icons.html" %}
+<a class="skip" href="#contenu">Aller au contenu</a>
+{% set nav_items = [("home", "Accueil", "/", "home"), ("offers", "Offres", "/offres", "list"), ("board", "Candidatures", "/candidatures", "board"),
+                    ("profile", "Profil", "/profil", "user"), ("settings", "Réglages", "/reglages", "settings")] %}
 {% set nav_cur = "settings" if nav in ("criteria", "sources", "journal", "settings") else nav %}
-<header class="top">
+{% set focus = onboarding is defined and onboarding %}
+<header class="top{{ ' top--focus' if focus }}">
   <a class="brand" href="/" aria-label="Agent de stage, accueil"><span class="brand__mark" aria-hidden="true"></span><span class="brand__name">Agent de stage</span></a>
+  {% if focus %}<span class="top__focus">Création de ton profil</span>{% else %}
   <nav class="top__nav" aria-label="Navigation principale">
-    {% for key, label, url, icon in nav_items %}
+    {% for key, label, url, ic in nav_items %}
       <a href="{{ url }}" {% if nav_cur == key %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
-  <form method="post" action="/express/preparer" class="top__run">
+  {% endif %}
+  {% if not focus %}<form method="post" action="/express/preparer" class="top__run">
     <input type="hidden" name="chercher" value="1">
     <button class="btn btn--primary btn--scan" type="submit" {% if collecting %}disabled{% endif %} data-collect title="Raccourci : R">
       <span class="scan-dot" aria-hidden="true"></span><span data-collect-label>{% if collecting %}Recherche en cours{% else %}Lancer ma recherche{% endif %}</span>
     </button>
-  </form>
+  </form>{% endif %}
 </header>
 
 {# Progression en direct : remplie par app.js à partir de /etat #}
@@ -46,10 +49,6 @@
 </section>
 
 <main class="wrap" id="contenu">
-  {% set q = request.query_params %}
-  {% if q.get('ok') %}<p class="flash flash--ok" role="status">{{ q.get('ok') }}</p>{% endif %}
-  {% if q.get('info') %}<p class="flash flash--info" role="status">{{ q.get('info') }}</p>{% endif %}
-  {% if q.get('err') %}<p class="flash flash--err" role="alert">{{ q.get('err') }}</p>{% endif %}
   {% block content %}{% endblock %}
 </main>
 <footer class="foot wrap">
@@ -57,13 +56,21 @@
   <button type="button" class="linkish" data-shortcuts-open>Raccourcis clavier</button>
 </footer>
 
-<nav class="tabbar" aria-label="Navigation">
-  {% for key, label, url, icon in nav_items %}
-  <a href="{{ url }}" {% if nav_cur == key %}aria-current="page"{% endif %}>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg><span>{{ label }}</span>
-  </a>
+{# Notifications : messages après une action (bas d'écran, disparaissent seules sauf les erreurs) #}
+{% set q = request.query_params %}
+<div class="toasts" data-toasts aria-live="polite">
+  {% for kind in ["ok", "info", "err"] %}{% if q.get(kind) %}
+  <div class="toast toast--{{ kind }}" role="{{ 'alert' if kind == 'err' else 'status' }}" data-toast {% if kind != 'err' %}data-autoclose{% endif %}>
+    {{ icon({"ok": "check", "info": "info", "err": "alert"}[kind]) }}<span>{{ q.get(kind) }}</span>
+    <button type="button" class="toast__close" data-toast-close aria-label="Fermer">{{ icon("x") }}</button>
+  </div>{% endif %}{% endfor %}
+</div>
+
+{% if not focus %}<nav class="tabbar" aria-label="Navigation">
+  {% for key, label, url, ic in nav_items %}
+  <a href="{{ url }}" {% if nav_cur == key %}aria-current="page"{% endif %}>{{ icon(ic) }}<span>{{ label }}</span></a>
   {% endfor %}
-</nav>
+</nav>{% endif %}
 
 <dialog class="shortcuts" data-shortcuts>
   <h2>Raccourcis clavier</h2>
