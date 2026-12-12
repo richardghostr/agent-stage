@@ -23,7 +23,7 @@ def test_pages_render(workspace):
             assert r.status_code == 200, url
         page = c.get(f"/offres/{oid}").text
         assert "<script>alert(1)</script>" not in page  # contenu d'annonce échappé
-        assert "Pourquoi ce score" in page and "Missions" in page
+        assert "Pourquoi " in page and "Missions" in page and "Préparer ma candidature" in page
 
 
 def test_status_change_and_double_application_blocked(workspace):
@@ -98,11 +98,11 @@ def test_prepare_from_interface_and_download(workspace, monkeypatch):
     oid = pipeline.add_manual("Stage Data Scientist", "Acme", "Paris", "https://x/9", DESC)
     with client() as c:
         page = c.get(f"/offres/{oid}").text
-        assert "Préparer la candidature" in page and "Ollama ne répond pas" in page
+        assert "Préparer ma candidature" in page and "Sans IA locale" in page
         r = c.post(f"/offres/{oid}/preparer", follow_redirects=False)
         assert r.status_code == 303
         page = c.get(f"/offres/{oid}").text
-        assert "Lettre de motivation" in page and "Télécharger le PDF" in page
+        assert "Lettre de motivation" in page and "Ouvrir le PDF" in page
         with db.session() as s:
             cv_doc = s.exec(select(Document).where(Document.offer_id == oid, Document.kind == "cv")).one()
         r = c.get(f"/documents/{cv_doc.id}/pdf")
@@ -125,11 +125,11 @@ def test_sending_section(workspace, monkeypatch):
         assert 'id="envoi"' not in c.get(f"/offres/{oid}").text  # pas d'envoi avant validation
         c.post(f"/offres/{oid}/valider")
         page = c.get(f"/offres/{oid}").text
-        assert "Ouvrir et pré-remplir" in page and "Fiche pour candidater à la main" in page
+        assert "Ouvrir pré-rempli" in page and "Candidater à la main" in page and "Envoie ta candidature" in page
         r = c.post(f"/offres/{oid}/formulaire/analyser", follow_redirects=False)
         assert "analys" in r.headers["location"]
         page = c.get(f"/offres/{oid}").text
-        assert "Questions sans réponse" in page and "What is your favourite dataset?" in page
+        assert "Il manque" in page and "What is your favourite dataset?" in page
         idx = page.count('name="q')
         assert idx >= 2
         c.post(f"/offres/{oid}/reponses", data={"q0": "What is your favourite dataset?", "a0": "BAAC"})

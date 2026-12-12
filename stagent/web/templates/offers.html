@@ -19,20 +19,25 @@
   <label class="filters__q"><span class="sr-only">Recherche</span>
     <input type="search" name="q" value="{{ f.q }}" placeholder="Filtrer par titre, entreprise ou ville  ( / )" data-quickfilter autocomplete="off"></label>
   {% if f.cat %}<input type="hidden" name="cat" value="{{ f.cat }}">{% endif %}
-  <label>Statut
-    <select name="statut" data-autosubmit><option value="">Tous</option>
-      {% for k, g in groups.items() %}<option value="{{ k }}" {% if f.statut == k %}selected{% endif %}>{{ g.label }}</option>{% endfor %}
-      {% for s in STATUSES %}<option {% if f.statut == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
-  <label>Source
-    <select name="source" data-autosubmit><option value="">Toutes</option>
-      {% for s in all_sources %}<option {% if f.source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
-  <label>Tri
+  <label>Trier par
     <select name="tri" data-autosubmit>
       <option value="score" {% if f.tri == "score" %}selected{% endif %}>Meilleur score</option>
       <option value="date" {% if f.tri == "date" %}selected{% endif %}>Plus récentes</option>
       <option value="maj" {% if f.tri == "maj" %}selected{% endif %}>Dernière mise à jour</option>
     </select></label>
-  <label class="check"><input type="checkbox" name="tout" value="1" {% if f.tout %}checked{% endif %} data-autosubmit> Expirées et incompatibles</label>
+  <details class="more filters__more" {% if f.statut or f.source or f.tout %}open{% endif %}>
+    <summary>Plus de filtres</summary>
+    <div class="row">
+      <label>Étape
+        <select name="statut" data-autosubmit><option value="">Toutes</option>
+          {% for k, g in groups.items() %}<option value="{{ k }}" {% if f.statut == k %}selected{% endif %}>{{ g.label }}</option>{% endfor %}
+          {% for s in STATUSES %}<option {% if f.statut == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+      <label>Trouvée via
+        <select name="source" data-autosubmit><option value="">Partout</option>
+          {% for s in all_sources %}<option value="{{ s }}" {% if f.source == s %}selected{% endif %}>{{ s.split(":")[1] if ":" in s else s }}{% if ":" in s %} ({{ s.split(":")[0] }}){% endif %}</option>{% endfor %}</select></label>
+      <label class="check"><input type="checkbox" name="tout" value="1" {% if f.tout %}checked{% endif %} data-autosubmit> Montrer aussi les offres expirées et incompatibles</label>
+    </div>
+  </details>
   <noscript><button class="btn" type="submit">Filtrer</button></noscript>
 </form>
 

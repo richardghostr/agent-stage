@@ -505,12 +505,24 @@ def register(app: FastAPI) -> None:
                 "sheet": runner.manual_sheet(oid) if o.status == "Prête à envoyer" else None,
                 "email_to": email_draft.recruiter_email(o.description or ""),
                 "gmail": bool(config.secret("GMAIL_ADRESSE") and config.secret("GMAIL_MOT_DE_PASSE_APPLICATION")),
-                "live": bool(run and run.state in ("en cours", "à toi d'envoyer")),
+                "live": bool(run and run.state in ("en cours", "à toi d'envoyer", "connexion")),
+                "review": express.review_item(oid) if o.status == "Prête à envoyer" else None,
             }
-        return render(request, "offer.html", nav="offers", o=o, d=details, ex=extracted, history=history,
+        step = 4 if o.status in APPLIED else 3 if o.status == "Prête à envoyer" else 2 if docs else 1
+        return render(request, "offer.html", nav="offers", o=o, d=details, ex=extracted, history=history, step=step,
                       sources=json.loads(o.sources or "[]"), same_company=same_company, already=o.status in APPLIED,
                       docs=docs, doc_flags=doc_flags, cv_info=cv_info, doc_errors=errors, ia=llm.Ollama().status() if not docs else None,
                       send=send)
+
+    @app.post("/offres/{oid}/envoyer")
+    def offer_send_now(oid: int, consentement: str = Form("")):
+        """Envoi de cette seule candidature : automatique si le formulaire est simple, sinon fenêtre pré-remplie."""
+        if express.state["running"]:
+            return back(f"/offres/{oid}#envoi", "Un envoi est déjà en cours : attends qu'il se termine.", "info")
+        n = express.start_send([oid], {}, accept_consent=bool(consentement), pause_s=0)
+        if not n:
+            return back(f"/offres/{oid}#envoi", f"Plafond du jour atteint ({runner.settings()['max_envois_par_jour']} envois) : réglable dans Réglages.", "info")
+        return back(f"/offres/{oid}#envoi", "Envoi lancé : le résultat s'affiche ici dans un instant.", "info")
 
     @app.post("/offres/{oid}/formulaire/analyser")
     def form_analyse(oid: int):
@@ -755,10 +767,10 @@ def register(app: FastAPI) -> None:
     # ---------- Critères ----------
     @app.get("/criteres", response_class=HTMLResponse)
     def criteria_page(request: Request):
-        from ..extract import zone_specs
         c = config.read_yaml(config.CRITERIA_FILE)
-        return render(request, "criteria.html", c=c, app_cfg=config.app_settings(), weights=WEIGHTS,
-                      zones=[z["nom"] for z in zone_specs(c.get("zones"))])
+        presets = json.dumps({k: d.get("intitules") for k, d in pf.DOMAINS.items()}, ensure_ascii=False).replace("</", "<\\/")
+        return render(request, "criteria.html", nav="criteria", c=c, f=pf.to_form(pf.blank_profile(), c),
+                      app_cfg=config.app_settings(), domain_presets=presets)
 
     @app.post("/criteres")
     async def criteria_save(request: Request):
@@ -768,25 +780,25 @@ def register(app: FastAPI) -> None:
         def lines(name: str) -> list[str]:
             return [x.strip() for x in str(form.get(name, "")).splitlines() if x.strip()]
 
+        c = pf.criteria_from_form(form, c)  # contrat, domaine, durée, dates, zone, télétravail, intitulés
         try:
-            c["duree_min_mois"] = int(form["duree_min_mois"])
-            c["duree_max_mois"] = int(form["duree_max_mois"])
-            if c["duree_min_mois"] > c["duree_max_mois"]:
+            if int(c["duree_min_mois"]) > int(c["duree_max_mois"]):
                 raise ValueError("la durée minimale dépasse la durée maximale")
-            c["debut_au_plus_tot"] = str(form["debut_au_plus_tot"])
-            c["debut_au_plus_tard"] = str(form["debut_au_plus_tard"])
-            if c["debut_au_plus_tot"] > c["debut_au_plus_tard"]:
-                raise ValueError("la fenêtre de début est inversée")
+            if str(c.get("debut_au_plus_tot", "")) > str(c.get("debut_au_plus_tard", "~")):
+                raise ValueError("la date « au plus tôt » est après la date « au plus tard »")
             g = str(form.get("gratification_min_euros", "")).strip()
             c["gratification_min_euros"] = int(g) if g else None
         except (KeyError, ValueError) as exc:
-            return back("/criteres", f"Valeur invalide : {exc}", "err")
-        c["teletravail_complet_accepte"] = form.get("teletravail_complet_accepte") == "on"
-        c["intitules_cibles"] = lines("intitules_cibles")
-        c["termes_exclus_titre"] = lines("termes_exclus_titre")
+            return back("/criteres", f"À corriger : {exc}.", "err")
+        if "termes_exclus_titre" in form:
+            exclus = lines("termes_exclus_titre")
+            if c.get("contrat") in ("alternance",) or isinstance(c.get("contrat"), list):  # garder l'alternance si on la cherche
+                exclus = [t for t in exclus if t.lower() not in ("alternance", "alternant", "apprentissage", "apprenti")]
+            c["termes_exclus_titre"] = exclus
         prefs = c.setdefault("preferences", {})
-        prefs["entreprises_prioritaires"] = lines("entreprises_prioritaires")
-        prefs["entreprises_exclues"] = lines("entreprises_exclues")
+        if "entreprises_prioritaires" in form:
+            prefs["entreprises_prioritaires"] = lines("entreprises_prioritaires")
+            prefs["entreprises_exclues"] = lines("entreprises_exclues")
         config.write_yaml(config.CRITERIA_FILE, c, config.header_of(config.CRITERIA_FILE))
 
         app_cfg = config.read_yaml(config.APP_FILE)
@@ -798,14 +810,14 @@ def register(app: FastAPI) -> None:
             plan["heure_fin"] = int(form.get("heure_fin", 20))
             plan["resume_quotidien"] = str(form.get("resume_quotidien", "08:30"))
         except ValueError:
-            return back("/criteres", "Planification invalide.", "err")
+            return back("/criteres", "Recherches automatiques : heures invalides.", "err")
         app_cfg.setdefault("notifications", {})["email"] = form.get("notif_email") == "on"
         config.write_yaml(config.APP_FILE, app_cfg)
         n = pipeline.score_all()
         with db.session() as s:
             db.log(s, "critères modifiés", f"{n} offre(s) renotée(s)")
             s.commit()
-        return back("/criteres", f"Critères enregistrés, {n} offre(s) renotée(s). La planification s'applique au prochain démarrage.")
+        return back("/criteres", f"Enregistré : {n} offre(s) renotée(s). Le rythme des recherches automatiques s'applique au prochain démarrage de l'agent.")
 
     # ---------- Sources ----------
     @app.get("/sources", response_class=HTMLResponse)
@@ -1019,10 +1031,23 @@ def register(app: FastAPI) -> None:
 
     # ---------- Journal et données ----------
     @app.get("/journal", response_class=HTMLResponse)
-    def journal(request: Request):
+    def journal(request: Request, tout: int = 0):
         with db.session() as s:
-            logs = s.exec(select(ActionLog).order_by(col(ActionLog.at).desc()).limit(300)).all()
-        return render(request, "journal.html", logs=logs)
+            logs = s.exec(select(ActionLog).order_by(col(ActionLog.at).desc()).limit(600)).all()
+        noise = {"notation"}  # actions internes, masquées par défaut
+        rows, days = [], []
+        for l in logs:
+            if not tout and l.action in noise:
+                continue
+            m = re.search(r"offre (\d+)", l.detail or "")
+            day = l.at.strftime("%d/%m/%Y")
+            if not days or days[-1][0] != day:
+                days.append((day, []))
+            days[-1][1].append({"at": l.at, "action": l.action, "detail": l.detail, "oid": int(m.group(1)) if m else None})
+            rows.append(l)
+            if len(rows) >= 300:
+                break
+        return render(request, "journal.html", days=days, tout=tout)
 
     @app.get("/donnees/export")
     def export():

@@ -1,24 +1,34 @@
 {% extends "base.html" %}
 {% block title %}Journal · Agent de stage{% endblock %}
 {% block content %}
-<h1 class="h1">Journal des actions</h1>
+<p class="crumbs"><a href="/reglages">Réglages</a> /</p>
+<div class="titlebar">
+  <h1 class="h1">Journal et données</h1>
+  <a class="btn btn--small btn--ghost" href="/journal{{ '' if tout else '?tout=1' }}">{{ "Masquer les actions internes" if tout else "Tout afficher" }}</a>
+</div>
 <div class="grid2 grid2--wide">
   <section class="panel">
-    {% if logs %}
-    <table class="table">
-      <thead><tr><th>Quand</th><th>Action</th><th>Détail</th></tr></thead>
-      <tbody>{% for l in logs %}<tr><td class="nowrap mono small">{{ l.at|fr_datetime }}</td><td>{{ l.action }}</td><td class="muted">{{ l.detail }}</td></tr>{% endfor %}</tbody>
-    </table>
-    {% else %}<p class="empty">Rien pour l'instant.</p>{% endif %}
+    <p class="muted small">Tout ce que l'agent a fait, le plus récent en haut.</p>
+    {% for day, items in days %}
+      <h2 class="h3">{{ day }}</h2>
+      <ul class="log">
+        {% for l in items %}
+        <li><span class="log__time num">{{ l.at.strftime("%H:%M") }}</span>
+          <span class="log__what"><b>{{ l.action|capitalize }}</b>
+            {% if l.detail %}<span class="muted" title="{{ l.detail }}">{{ l.detail|truncate(140, true, "…") }}</span>{% endif %}
+            {% if l.oid %}<a class="small" href="/offres/{{ l.oid }}">voir l'offre</a>{% endif %}</span></li>
+        {% endfor %}
+      </ul>
+    {% else %}<p class="empty">Rien pour l'instant.</p>{% endfor %}
   </section>
   <section class="panel stack">
     <header class="panel__head"><h2>Tes données</h2></header>
-    <p class="small">Tout est stocké sur cet ordinateur, dans le dossier <code>data/</code>. Les mots de passe et clés restent dans <code>.env</code>.</p>
-    <a class="btn" href="/donnees/export">Exporter les offres et l'historique (JSON)</a>
+    <p class="small">Tout est sur cet ordinateur, dans le dossier <code>data/</code>. Les clés restent dans <code>.env</code>.</p>
+    <a class="btn" href="/donnees/export">Exporter mes offres et mon historique</a>
     <form method="post" action="/donnees/supprimer" class="stack danger">
-      <label>Supprimer toutes les offres, l'historique et le journal. Le profil et les critères sont gardés.
-        <input name="confirm" placeholder="Tape SUPPRIMER" autocomplete="off"></label>
-      <button class="btn btn--danger" type="submit">Supprimer les données</button>
+      <label>Repartir de zéro : supprime toutes les offres, l'historique et le journal. Ton profil et tes réglages sont gardés.
+        <input name="confirm" placeholder="Tape SUPPRIMER pour confirmer" autocomplete="off"></label>
+      <button class="btn btn--danger" type="submit">Supprimer les offres</button>
     </form>
   </section>
 </div>

@@ -20,11 +20,14 @@
 {# Un élément répétable (formation, expérience, projet, certification). i = index ou "__i__" pour le modèle. #}
 {% macro item(sect, i, v) -%}
 {% set pre = {"formation": "form", "experiences": "exp", "projets": "proj", "certifications": "cert"}[sect] %}
-<fieldset class="card" data-item>
-  <div class="card__bar">
+{% set sub = {"formation": v.periode_cv, "experiences": (v.entreprise or "") ~ ((" · " ~ v.periode_cv) if v.periode_cv else ""),
+               "projets": v.contexte, "certifications": v.organisme}[sect] %}
+<details class="card" data-item {% if i == "__i__" %}open{% endif %}>
+  <summary class="card__bar">
     <span class="card__title" data-item-title>{{ v.ecole or v.poste or v.titre or ("Nouvel élément" if sect != "certifications" else "Nouvelle certification") }}</span>
-    <button type="button" class="btn btn--small btn--ghost" data-remove>Retirer</button>
-  </div>
+    <span class="card__sub">{{ sub or "" }}</span>
+    <span class="card__edit" aria-hidden="true">Modifier</span>
+  </summary>
   <input type="hidden" name="{{ pre }}-{{ i }}-_extra" value="{{ v._extra }}">
   <div class="grid-f">
   {% if sect == "formation" %}
@@ -63,7 +66,8 @@
     {{ field(pre ~ "-" ~ i ~ "-lien", "Lien de vérification", v.lien, type="url") }}
   {% endif %}
   </div>
-</fieldset>
+  <p class="card__foot"><button type="button" class="btn btn--small btn--ghost" data-remove>Retirer</button></p>
+</details>
 {%- endmacro %}
 
 {% macro repeat(sect, title, add_label, empty_text) -%}
@@ -165,7 +169,7 @@
   <section class="psec" id="s-recherche" data-step>
     <h2 class="psec__title">Ce que tu cherches</h2>
     <div class="grid-f">
-      <label class="f"><span class="f__label">Type de contrat (sur ton CV)</span>
+      <label class="f"><span class="f__label">Tu cherches</span>
         <select name="recherche.type">{% for t in ["stage", "alternance", "stage ou alternance", "premier emploi"] %}<option {% if p.recherche.type == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
       {{ field("recherche.intitule_par_defaut", "Poste visé", p.recherche.intitule_par_defaut, placeholder="Data Analyst") }}
       {{ field("recherche.disponibilite", "Disponible à partir de", (p.recherche.disponibilite or "")[:7], type="month") }}
@@ -174,9 +178,8 @@
     </div>
     {% if onboarding %}
     <h3 class="h3">Pour trier les offres</h3>
+    <p class="muted small">Modifiable à tout moment dans Réglages, « Ce que je cherche ».</p>
     <div class="grid-f">
-      <label class="f"><span class="f__label">Offres à garder</span>
-        <select name="crit.contrat">{% for t in ["stage", "alternance", "les deux"] %}<option {% if f.crit.contrat == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
       <label class="f"><span class="f__label">Domaine</span>
         <select name="crit.domaine" data-domain>{% for k, d in f.domains.items() %}<option value="{{ k }}" {% if f.crit.domaine == k %}selected{% endif %}>{{ d.label }}</option>{% endfor %}</select></label>
       {{ field("crit.duree_min", "Durée minimale (mois)", f.crit.duree_min, type="number") }}
@@ -197,7 +200,7 @@
       {{ area("crit.intitules", "Intitulés de postes qui t'intéressent (un par ligne)", f.crit.intitules, rows=5, hint="Un de ces mots dans le titre d'une offre = dans ta cible. Le choix du domaine les pré-remplit.") }}
     </div>
     {% else %}
-    <p class="muted small">Durée, dates, zones et domaine se règlent dans <a href="/criteres">Critères</a>.</p>
+    <p class="muted small">Durée, dates, zone et domaine des offres se règlent dans <a href="/criteres">Ce que je cherche</a>.</p>
     {% endif %}
   </section>
 

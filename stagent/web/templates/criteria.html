@@ -1,42 +1,95 @@
 {% extends "base.html" %}
-{% block title %}Critères · Agent de stage{% endblock %}
+{% block title %}Ce que je cherche · Agent de stage{% endblock %}
+
+{% macro field(name, label, value, type="text", hint="", placeholder="", wide=false, attrs="") -%}
+<label class="f{{ ' f--wide' if wide }}">
+  <span class="f__label">{{ label }}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}" placeholder="{{ placeholder }}" {{ attrs|safe }}>
+  {% if hint %}<span class="f__hint">{{ hint }}</span>{% endif %}
+</label>
+{%- endmacro %}
+{% macro area(name, label, value, rows=4, hint="", placeholder="") -%}
+<label class="f f--wide">
+  <span class="f__label">{{ label }}</span>
+  <textarea name="{{ name }}" rows="{{ rows }}" placeholder="{{ placeholder }}">{{ value if value is not none else '' }}</textarea>
+  {% if hint %}<span class="f__hint">{{ hint }}</span>{% endif %}
+</label>
+{%- endmacro %}
+
 {% block content %}
-<h1 class="h1">Critères de recherche</h1>
-<form method="post" action="/criteres" class="grid2">
-  <section class="panel stack">
-    <header class="panel__head"><h2>Stage recherché</h2></header>
-    <div class="row">
-      <label>Durée minimale (mois) <input type="number" name="duree_min_mois" min="1" max="12" value="{{ c.duree_min_mois }}"></label>
-      <label>Durée maximale (mois) <input type="number" name="duree_max_mois" min="1" max="12" value="{{ c.duree_max_mois }}"></label>
+<script type="application/json" id="domain-presets">{{ domain_presets|safe }}</script>
+<p class="crumbs"><a href="/reglages">Réglages</a> /</p>
+<h1 class="h1">Ce que je cherche</h1>
+<p class="lead-muted">Ces réglages trient les offres : celles qui n'y correspondent pas sont notées « Incompatible » et mises de côté. Tout est renoté dès que tu enregistres.</p>
+
+<form method="post" action="/criteres" class="crit-form" data-pform>
+  <section class="psec">
+    <h2 class="psec__title">Le contrat</h2>
+    <div class="grid-f">
+      <fieldset class="f f--wide choice">
+        <span class="f__label">Offres à garder</span>
+        <div class="choice__row">
+          {% for v, lab in [("stage", "Stages"), ("alternance", "Alternances"), ("les deux", "Les deux")] %}
+          <label class="choice__opt"><input type="radio" name="crit.contrat" value="{{ v }}" {% if f.crit.contrat == v %}checked{% endif %}><span>{{ lab }}</span></label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <label class="f"><span class="f__label">Domaine</span>
+        <select name="crit.domaine" data-domain>{% for k, d in f.domains.items() %}<option value="{{ k }}" {% if f.crit.domaine == k %}selected{% endif %}>{{ d.label }}</option>{% endfor %}</select>
+        <span class="f__hint">Choisir un domaine remplit les intitulés visés plus bas.</span></label>
+      {{ field("gratification_min_euros", "Gratification minimale (€ par mois)", c.gratification_min_euros, type="number", hint="Vide = pas de minimum.", attrs='min="0"') }}
+      {{ field("crit.duree_min", "Durée minimale (mois)", f.crit.duree_min, type="number", attrs='min="1" max="36"') }}
+      {{ field("crit.duree_max", "Durée maximale (mois)", f.crit.duree_max, type="number", attrs='min="1" max="36"') }}
+      {{ field("crit.debut_min", "Début au plus tôt", f.crit.debut_min, type="date") }}
+      {{ field("crit.debut_max", "Début au plus tard", f.crit.debut_max, type="date") }}
     </div>
-    <div class="row">
-      <label>Début au plus tôt <input type="date" name="debut_au_plus_tot" value="{{ c.debut_au_plus_tot }}"></label>
-      <label>Début au plus tard <input type="date" name="debut_au_plus_tard" value="{{ c.debut_au_plus_tard }}"></label>
-    </div>
-    <label>Gratification minimale (€/mois, vide = aucune) <input type="number" name="gratification_min_euros" min="0" value="{{ c.gratification_min_euros or '' }}"></label>
-    <p class="muted small">Zone{{ "s" if zones|length > 1 }} : {{ zones|join(", ") }}. Les offres hors zone sont incompatibles, sauf télétravail complet si tu l'acceptes.
-      Les zones se règlent dans <code>config/criteres.yaml</code>.</p>
-    <label class="check"><input type="checkbox" name="teletravail_complet_accepte" {% if c.teletravail_complet_accepte %}checked{% endif %}> Accepter le télétravail complet hors de ma zone</label>
-    <label>Intitulés ciblés (un par ligne) <textarea name="intitules_cibles" rows="9">{{ (c.intitules_cibles or [])|join("\n") }}</textarea></label>
-    <label>Termes éliminatoires dans le titre (un par ligne) <textarea name="termes_exclus_titre" rows="5">{{ (c.termes_exclus_titre or [])|join("\n") }}</textarea></label>
   </section>
-  <section class="panel stack">
-    <header class="panel__head"><h2>Préférences</h2></header>
-    <label>Entreprises prioritaires (+5 points) <textarea name="entreprises_prioritaires" rows="4">{{ (c.preferences.entreprises_prioritaires or [])|join("\n") }}</textarea></label>
-    <label>Entreprises exclues <textarea name="entreprises_exclues" rows="4">{{ (c.preferences.entreprises_exclues or [])|join("\n") }}</textarea></label>
-    <h3 class="h3">Pondération du score</h3>
-    <ul class="plain small">{% for k, v in weights.items() %}<li>{{ {"missions":"Missions","technique":"Technique","niveau":"Niveau d'études","duree":"Durée","debut":"Date de début","lieu":"Lieu"}[k] }} : {{ v }} points</li>{% endfor %}</ul>
-    <h3 class="h3">Planification</h3>
+
+  <section class="psec">
+    <h2 class="psec__title">Où</h2>
+    <fieldset class="f zone">
+      <label class="f--check"><input type="radio" name="crit.zone" value="idf" {% if f.crit.zone_idf %}checked{% endif %} data-zone> Île-de-France (toutes les villes)</label>
+      <label class="f--check"><input type="radio" name="crit.zone" value="autre" {% if not f.crit.zone_idf %}checked{% endif %} data-zone> Une autre région</label>
+      <div class="grid-f" data-zone-custom>
+        {{ field("crit.zone_nom", "Nom de la zone", f.crit.zone_nom, placeholder="Métropole de Lyon") }}
+        {{ field("crit.zone_lieux", "Villes", f.crit.zone_lieux, placeholder="Lyon, Villeurbanne, Bron", hint="Séparées par des virgules") }}
+        {{ field("crit.zone_codes", "Débuts de codes postaux", f.crit.zone_codes, placeholder="69", hint="Facultatif : 69 couvre tout le Rhône") }}
+      </div>
+      <label class="f--check"><input type="checkbox" name="crit.teletravail" {% if f.crit.teletravail %}checked{% endif %}> J'accepte aussi le télétravail complet, où que soit l'entreprise</label>
+    </fieldset>
+  </section>
+
+  <section class="psec">
+    <h2 class="psec__title">Les postes</h2>
+    <div class="grid-f">
+      {{ area("crit.intitules", "Intitulés qui t'intéressent (un par ligne)", f.crit.intitules, rows=6, hint="Un de ces mots dans le titre d'une offre = dans ta cible. Ils servent aussi aux recherches Adzuna et France Travail.") }}
+    </div>
+    <details class="more">
+      <summary>Affiner (facultatif)</summary>
+      <div class="grid-f">
+        {{ area("termes_exclus_titre", "Mots qui écartent une offre s'ils sont dans son titre (un par ligne)", (c.termes_exclus_titre or [])|join("\n"), rows=4, hint="Par exemple : CDI, senior, freelance.") }}
+        {{ area("entreprises_prioritaires", "Entreprises que tu préfères (+5 points)", ((c.preferences or {}).entreprises_prioritaires or [])|join("\n"), rows=3) }}
+        {{ area("entreprises_exclues", "Entreprises à ne jamais proposer", ((c.preferences or {}).entreprises_exclues or [])|join("\n"), rows=3) }}
+      </div>
+    </details>
+  </section>
+
+  <section class="psec">
+    <h2 class="psec__title">Recherches automatiques</h2>
     {% set pl = app_cfg.planification %}
-    <label class="check"><input type="checkbox" name="plan_active" {% if pl.active %}checked{% endif %}> Recherches automatiques</label>
-    <div class="row">
-      <label>Toutes les (heures) <input type="number" name="frequence_heures" min="1" max="24" value="{{ pl.frequence_heures }}"></label>
-      <label>De (h) <input type="number" name="heure_debut" min="0" max="23" value="{{ pl.heure_debut }}"></label>
-      <label>À (h) <input type="number" name="heure_fin" min="0" max="23" value="{{ pl.heure_fin }}"></label>
+    <label class="f--check"><input type="checkbox" name="plan_active" {% if pl.active %}checked{% endif %}> Chercher de nouvelles offres automatiquement, tant que l'agent est ouvert</label>
+    <div class="grid-f grid-f--3">
+      {{ field("frequence_heures", "Toutes les (heures)", pl.frequence_heures, type="number", attrs='min="1" max="24"') }}
+      {{ field("heure_debut", "À partir de (heure)", pl.heure_debut, type="number", attrs='min="0" max="23"') }}
+      {{ field("heure_fin", "Jusqu'à (heure)", pl.heure_fin, type="number", attrs='min="0" max="23"') }}
     </div>
-    <label>Résumé quotidien à <input type="time" name="resume_quotidien" value="{{ pl.resume_quotidien }}"></label>
-    <label class="check"><input type="checkbox" name="notif_email" {% if app_cfg.notifications.email %}checked{% endif %}> M'envoyer un e-mail pour les offres pertinentes</label>
-    <button class="btn btn--primary" type="submit">Enregistrer et renoter les offres</button>
+    <label class="f--check"><input type="checkbox" name="notif_email" {% if app_cfg.notifications.email %}checked{% endif %}> M'envoyer chaque jour un e-mail avec les offres pertinentes (Gmail à connecter dans Réglages)</label>
+    {{ field("resume_quotidien", "Heure de l'e-mail", pl.resume_quotidien, type="time") }}
   </section>
+
+  <div class="savebar">
+    <span class="muted small">Le score détaillé de chaque offre s'affiche sur sa fiche.</span>
+    <button class="btn btn--primary" type="submit">Enregistrer et renoter les offres</button>
+  </div>
 </form>
 {% endblock %}

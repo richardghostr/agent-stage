@@ -255,7 +255,8 @@ def criteria_from_form(form, crit: dict[str, Any]) -> dict[str, Any]:
     """Partie « Ce que je cherche » du parcours d'inscription -> critères."""
     g = lambda k: (form.get(k) or "").strip()  # noqa: E731
     c = dict(crit or {})
-    contrat = g("crit.contrat") or "stage"
+    rtype = g("recherche.type")
+    contrat = g("crit.contrat") or {"alternance": "alternance", "stage ou alternance": "les deux"}.get(rtype, "stage")
     c["contrat"] = ["stage", "alternance"] if contrat == "les deux" else contrat
     exclus = [t for t in c.get("termes_exclus_titre") or ["alternance", "alternant", "apprentissage", "apprenti", "cdi", "cdd", "freelance", "v.i.e"]]
     if contrat in ("alternance", "les deux"):

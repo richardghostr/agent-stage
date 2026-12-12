@@ -2,15 +2,18 @@
 {% block title %}Sources · Agent de stage{% endblock %}
 {% macro last_run(ref) -%}
   {%- set r = last.get(ref) -%}
-  {%- if r -%}<span class="{{ 'ok' if r.ok else 'err' }}">{{ 'ok' if r.ok else 'erreur' }}</span> <span class="muted small">{{ r.started_at|fr_datetime }} : {{ r.message }}</span>{%- else -%}<span class="muted small">jamais lancée</span>{%- endif -%}
+  {%- if r -%}<span class="tag {{ 'tag--ok' if r.ok else 'tag--err' }}" title="{{ r.message }}">{{ 'répond' if r.ok else 'ne répond pas' }}</span>
+    <span class="muted small" title="{{ r.message }}">{{ r.started_at|fr_datetime }}{% if r.ok %} : {{ r.message }}{% else %} : {{ r.message|truncate(70, true, "…") }}{% endif %}</span>
+  {%- else -%}<span class="muted small">pas encore interrogée</span>{%- endif -%}
 {%- endmacro %}
 {% macro actions(ref, active, removable=false) -%}
-  <form method="post" action="/sources/tester" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small" type="submit" data-busy="Test…">Tester</button></form>
-  <form method="post" action="/sources/basculer" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small" type="submit">{{ "Désactiver" if active else "Activer" }}</button></form>
-  {% if removable %}<form method="post" action="/sources/supprimer" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small btn--ghost" type="submit">Retirer</button></form>{% endif %}
+  <form method="post" action="/sources/tester" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small btn--ghost" type="submit" data-busy="Test…" title="Interroge la source sans rien enregistrer">Tester</button></form>
+  <form method="post" action="/sources/basculer" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small btn--ghost" type="submit">{{ "Mettre en pause" if active else "Reprendre" }}</button></form>
+  {% if removable %}<form method="post" action="/sources/supprimer" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small btn--ghost" type="submit" aria-label="Ne plus suivre">Retirer</button></form>{% endif %}
 {%- endmacro %}
 {% block content %}
-<h1 class="h1">Sources d'offres</h1>
+<p class="crumbs"><a href="/reglages">Réglages</a> /</p>
+<h1 class="h1">Où chercher</h1>
 <p class="lead-muted">Plus l'agent suit d'entreprises, plus il trouve d'offres. Toutes les sources sont interrogées en même temps à chaque recherche.</p>
 
 <section class="panel discover">
@@ -137,23 +140,22 @@
 {% endif %}
 
 <section class="panel">
-  <header class="panel__head"><h2>Agrégateurs et alertes</h2></header>
+  <header class="panel__head"><h2>Sites d'emploi et alertes</h2><a href="/reglages#cles">Gérer les connexions</a></header>
   <table class="table">
-    <thead><tr><th>Source</th><th>Accès</th><th>Dernier passage</th><th></th></tr></thead>
     <tbody>
-      <tr><td><strong>Adzuna</strong><div class="muted small">API officielle, des milliers d'annonces, extrait de description</div></td>
-        <td>{% if secrets.ADZUNA_APP_ID and secrets.ADZUNA_APP_KEY %}<span class="ok">clés présentes</span>{% else %}<a class="err" href="/reglages#cles">à connecter dans Réglages</a>{% endif %}</td>
-        <td>{{ last_run("adzuna") }}</td><td class="nowrap">{{ actions("adzuna", cfg.adzuna and cfg.adzuna.active) }}</td></tr>
-      <tr><td><strong>France Travail</strong><div class="muted small">API officielle, surtout utile pour l'alternance</div></td>
-        <td>{% if secrets.FT_CLIENT_ID and secrets.FT_CLIENT_SECRET %}<span class="ok">identifiants présents</span>{% else %}<a class="err" href="/reglages#cles">à connecter dans Réglages</a>{% endif %}</td>
-        <td>{{ last_run("france-travail") }}</td><td class="nowrap">{{ actions("france-travail", cfg.france_travail and cfg.france_travail.active) }}</td></tr>
-      <tr><td><strong>Alertes e-mail</strong><div class="muted small">LinkedIn, Welcome to the Jungle, Indeed, JobTeaser : lecture de tes e-mails d'alerte</div></td>
-        <td>{% if secrets.GMAIL_ADRESSE and secrets.GMAIL_MOT_DE_PASSE_APPLICATION %}<span class="ok">Gmail configuré</span>{% else %}<a class="err" href="/reglages#cles">à connecter dans Réglages</a>{% endif %}</td>
-        <td>{{ last_run("email") }}</td><td class="nowrap">{{ actions("email", cfg.alertes_email and cfg.alertes_email.active) }}</td></tr>
+    {% for ref, block, name, desc, ok in [
+      ("adzuna", "adzuna", "Adzuna", "des milliers d'annonces de tous les sites d'emploi", secrets.ADZUNA_APP_ID and secrets.ADZUNA_APP_KEY),
+      ("france-travail", "france_travail", "France Travail", "surtout utile pour l'alternance", secrets.FT_CLIENT_ID and secrets.FT_CLIENT_SECRET),
+      ("email", "alertes_email", "Alertes e-mail", "tes alertes LinkedIn, Welcome to the Jungle, Indeed, JobTeaser reçues sur Gmail", secrets.GMAIL_ADRESSE and secrets.GMAIL_MOT_DE_PASSE_APPLICATION)] %}
+      {% set active = cfg[block] and cfg[block].active %}
+      <tr class="{% if not (ok and active) %}is-expired{% endif %}"><td><strong>{{ name }}</strong><div class="muted small">{{ desc }}</div></td>
+        <td>{% if not ok %}<a class="btn btn--small" href="/reglages#cles">Connecter</a>{% else %}{{ last_run(ref) }}{% endif %}</td>
+        <td class="nowrap">{% if ok %}{{ actions(ref, active) }}{% endif %}</td></tr>
+    {% endfor %}
     </tbody>
   </table>
-  <p class="muted small">Requêtes envoyées à Adzuna et France Travail quand tu n'en fixes pas (déduites de tes critères) : {{ auto_q|join(", ") }}.</p>
-  <p class="muted small">« Tester » interroge la source sans rien enregistrer. Les clés restent dans le fichier .env, jamais dans la base.</p>
+  <details class="more"><summary>Mots-clés envoyés à Adzuna et France Travail</summary>
+    <p class="muted small">Déduits de tes intitulés visés (<a href="/criteres">Ce que je cherche</a>) : {{ auto_q|join(", ") }}.</p></details>
 </section>
 
 <section class="panel" id="connexions">
@@ -172,10 +174,4 @@
     (ou « mot de passe oublié » pour en créer un). Les connexions sont gardées dans <code>data/</code>, jamais publiées.</p>
 </section>
 
-<section class="panel">
-  <header class="panel__head"><h2>IA locale (lecture des CV, rédaction des lettres)</h2></header>
-  <p>{% if ia[0] %}<span class="ok">prête</span>{% else %}<span class="err">indisponible</span>{% endif %} : {{ ia[1] }}</p>
-  <p class="muted small">Modèle : {{ ia_cfg.modele }} via Ollama ({{ ia_cfg.url }}). Sans IA, les lettres partent de ta lettre de base ou d'un modèle rempli avec tes faits.
-    Réglages dans <code>config/application.yaml</code>, rubrique <code>ia</code>.</p>
-</section>
 {% endblock %}

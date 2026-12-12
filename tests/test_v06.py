@@ -297,3 +297,22 @@ def test_resolve_adzuna_link_to_employer():
     assert link.resolve_apply(http, "https://www.adzuna.fr/land/ad/1?se=x") == "https://jobs.lever.co/acme/abc"
     assert link.resolve_apply(http, "https://www.adzuna.fr/details/2") == "https://jobs.lever.co/acme/abc"
     assert link.resolve_apply(http, "https://www.adzuna.fr/details/404") is None
+
+
+def test_criteria_page_saves_contract_zone_and_keeps_alternance(workspace):
+    with client() as c:
+        r = c.post("/criteres", data={"crit.contrat": "les deux", "crit.domaine": "autre", "crit.duree_min": "4", "crit.duree_max": "12",
+                                      "crit.debut_min": "2027-03-01", "crit.debut_max": "2027-09-30", "crit.zone": "autre",
+                                      "crit.zone_nom": "Toulouse", "crit.zone_lieux": "Toulouse, Blagnac", "crit.zone_codes": "31",
+                                      "crit.intitules": "data analyst", "termes_exclus_titre": "alternance\nCDI",
+                                      "entreprises_prioritaires": "Airbus", "entreprises_exclues": "",
+                                      "frequence_heures": "4", "heure_debut": "8", "heure_fin": "20", "resume_quotidien": "08:30"},
+                   follow_redirects=False)
+        assert r.status_code == 303 and "ok=" in r.headers["location"], r.headers["location"]
+        r = c.post("/criteres", data={"crit.duree_min": "8", "crit.duree_max": "4", "crit.zone": "idf"}, follow_redirects=False)
+        assert "err=" in r.headers["location"]
+    crit = config.read_yaml(config.CRITERIA_FILE)
+    assert crit["contrat"] == ["stage", "alternance"]
+    assert crit["zones"][0]["nom"] == "Toulouse" and crit["zones"][0]["codes_postaux"] == ["31"]
+    assert crit["termes_exclus_titre"] == ["CDI"]  # « alternance » retiré : on la cherche
+    assert crit["preferences"]["entreprises_prioritaires"] == ["Airbus"]

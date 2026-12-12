@@ -250,11 +250,13 @@ document.querySelectorAll('[data-busy]').forEach((b) => {
     });
     // Champ invalide sur une étape cachée : on y retourne.
     form.addEventListener('invalid', (e) => {
+      const d = e.target.closest('details'); if (d) d.open = true;
       const k = steps.findIndex((s) => s.contains(e.target));
       if (k >= 0 && k !== current) show(k);
     }, true);
     show(0);
   } else {
+    form.addEventListener('invalid', (e) => { const d = e.target.closest('details'); if (d) d.open = true; }, true);
     // Mode édition : la navigation suit le défilement.
     const obs = new IntersectionObserver((entries) => {
       entries.forEach((en) => { if (en.isIntersecting) show(steps.indexOf(en.target)); });
