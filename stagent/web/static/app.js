@@ -1,17 +1,155 @@
-// Pendant une recherche, vérifie l'état toutes les 4 s et recharge la page à la fin.
+// ---------- Progression en direct (collecte parallèle, préparation en lot) ----------
 (function () {
+  const live = document.querySelector('[data-live]');
   const btn = document.querySelector('[data-collect]');
-  if (!btn || !btn.disabled) return;
+  const label = document.querySelector('[data-collect-label]');
+  const batchBox = document.querySelector('[data-batch]');
+  let wasRunning = document.body.dataset.collecting === '1';
+  let batchWas = batchBox && batchBox.querySelector('[data-batch-progress]') ? true : false;
+  let delay = 900;
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const render = (c) => {
+    if (!live) return;
+    live.hidden = false;
+    const done = c.done || 0, total = c.total || 0;
+    live.querySelector('[data-live-title]').textContent = c.state === 'notation' ? 'Notation des offres' : 'Recherche en cours';
+    live.querySelector('[data-live-count]').textContent = `${done}/${total} sources · ${c.new || 0} nouvelle${(c.new || 0) > 1 ? 's' : ''}`;
+    live.querySelector('[data-live-bar]').style.width = total ? `${Math.round((done / total) * 100)}%` : '8%';
+    live.querySelector('[data-live-list]').innerHTML = (c.sources || []).map((s) => {
+      const cls = s.state === 'ok' ? 'is-ok' : s.state === 'erreur' ? 'is-err' : s.state === 'en cours' ? 'is-run' : '';
+      const extra = s.state === 'ok' && s.new ? ` <b>+${s.new}</b>` : '';
+      return `<li class="live__src ${cls}" title="${esc(s.message || s.state)}">${esc(s.label)}${extra}</li>`;
+    }).join('');
+  };
+
   const tick = async () => {
+    let s;
     try {
       const r = await fetch('/etat', { cache: 'no-store' });
-      const s = await r.json();
-      if (!s.running) { location.replace(location.pathname); return; }
-    } catch (e) { /* serveur arrêté : on réessaie */ }
-    setTimeout(tick, 4000);
+      s = await r.json();
+    } catch (e) { setTimeout(tick, 4000); return; }
+    const c = s.collecte || {};
+    const running = s.running || c.running;
+    if (running) {
+      render(c);
+      document.body.dataset.collecting = '1';
+      if (btn) btn.disabled = true;
+      if (label) label.textContent = 'Recherche en cours';
+    }
+    if (wasRunning && !running) {  // terminé : on recharge pour afficher les nouvelles offres
+      location.replace(location.pathname + location.search);
+      return;
+    }
+    wasRunning = running;
+    const lot = s.lot || {};
+    if (batchBox && lot.running) {
+      const p = batchBox.querySelector('[data-batch-progress]');
+      if (p) p.textContent = `${lot.done}/${lot.total}`;
+      const cur = batchBox.querySelector('[data-batch-current]');
+      if (cur) cur.textContent = lot.current || '';
+      batchWas = true;
+    } else if (batchWas && !lot.running) {
+      location.replace(location.pathname + location.search);
+      return;
+    }
+    if (running || lot.running) { delay = Math.min(delay * 1.15, 2500); setTimeout(tick, delay); }
   };
-  setTimeout(tick, 4000);
+  if (wasRunning || batchWas) tick();
+  // Lancement sans rechargement complet : la barre de progression apparaît tout de suite.
+  const runForm = btn && btn.form;
+  if (runForm) runForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    btn.disabled = true;
+    if (label) label.textContent = 'Recherche en cours';
+    document.body.dataset.collecting = '1';
+    try { await fetch(runForm.action, { method: 'POST', body: new FormData(runForm) }); } catch (err) { /* l'état dira la suite */ }
+    wasRunning = true; delay = 700;
+    if (live) render({ done: 0, total: 0, sources: [] });
+    setTimeout(tick, 400);
+  });
 })();
+
+// ---------- Anneaux de score et entonnoir (valeurs posées en JS : la CSP interdit les styles en ligne) ----------
+document.querySelectorAll('[data-ring]').forEach((el) => el.style.setProperty('--v', el.dataset.ring));
+requestAnimationFrame(() => {
+  document.querySelectorAll('[data-funnel]').forEach((el) => {
+    const v = Number(el.dataset.funnel) || 0, max = Number(el.dataset.funnelMax) || 1;
+    const bar = el.querySelector('.funnel__bar > span');
+    if (bar) bar.style.setProperty('--w', `${v ? Math.max(3, Math.round((v / max) * 100)) : 0}%`);
+  });
+});
+
+// ---------- Liste des offres : filtre instantané, navigation au clavier ----------
+(function () {
+  const filters = document.querySelector('[data-filters]');
+  if (filters) filters.querySelectorAll('[data-autosubmit]').forEach((el) => el.addEventListener('change', () => filters.submit()));
+  const list = document.querySelector('[data-offers]');
+  const q = document.querySelector('[data-quickfilter]');
+  if (list && q) {
+    const items = [...list.querySelectorAll('[data-offer]')];
+    const count = document.querySelector('[data-count]');
+    const none = document.querySelector('[data-noresult]');
+    const apply = () => {
+      const words = q.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(Boolean);
+      let n = 0;
+      items.forEach((it) => {
+        const hay = it.dataset.search.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const show = words.every((w) => hay.includes(w));
+        it.hidden = !show;
+        if (show) n++;
+      });
+      if (count) count.textContent = n;
+      if (none) none.hidden = n > 0;
+    };
+    q.addEventListener('input', apply);
+    q.form.addEventListener('submit', (e) => { if (items.length < 500) { e.preventDefault(); apply(); } });
+    if (q.value) apply();
+  }
+})();
+
+// ---------- Raccourcis clavier ----------
+(function () {
+  const dlg = document.querySelector('[data-shortcuts]');
+  document.querySelectorAll('[data-shortcuts-open]').forEach((b) => b.addEventListener('click', () => dlg && dlg.showModal()));
+  let sel = -1, gPending = false;
+  const visible = () => [...document.querySelectorAll('[data-offer]')].filter((x) => !x.hidden);
+  const select = (i) => {
+    const it = visible();
+    if (!it.length) return;
+    sel = Math.max(0, Math.min(it.length - 1, i));
+    it.forEach((x, k) => x.classList.toggle('is-sel', k === sel));
+    it[sel].scrollIntoView({ block: 'nearest' });
+  };
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (t.matches('input, textarea, select, [contenteditable]')) {
+      if (e.key === 'Escape') t.blur();
+      return;
+    }
+    const k = e.key.toLowerCase();
+    if (gPending) {
+      gPending = false;
+      const go = { a: '/', o: '/offres', p: '/profil', s: '/sources', c: '/criteres', j: '/journal' }[k];
+      if (go) { location.href = go; e.preventDefault(); }
+      return;
+    }
+    if (k === 'g') { gPending = true; setTimeout(() => { gPending = false; }, 1200); return; }
+    if (e.key === '/') { const q = document.querySelector('[data-quickfilter]'); if (q) { e.preventDefault(); q.focus(); q.select(); } else { location.href = '/offres'; } return; }
+    if (e.key === '?') { if (dlg) dlg.showModal(); return; }
+    if (k === 'r') { const b = document.querySelector('[data-collect]'); if (b && !b.disabled) b.form.requestSubmit(); return; }
+    if (k === 'j') { e.preventDefault(); select(sel + 1); return; }
+    if (k === 'k') { e.preventDefault(); select(sel - 1); return; }
+    if (e.key === 'Enter' && sel >= 0) { const it = visible()[sel]; if (it) location.href = it.dataset.href; }
+  });
+})();
+
+// Le favori se glisse dans la barre de favoris ; un clic ici ne ferait rien (et serait bloqué par la sécurité de la page).
+document.querySelectorAll('[data-bookmarklet]').forEach((a) => a.addEventListener('click', (e) => {
+  e.preventDefault();
+  a.textContent = 'Fais-moi glisser dans ta barre de favoris';
+}));
 
 // Boutons longs (préparation d'un dossier) : désactivés pendant le traitement.
 document.querySelectorAll('[data-busy]').forEach((b) => {

@@ -1,80 +1,6 @@
 {% extends "base.html" %}
-{% from "_macros.html" import cat_badge, doc_form %}
-{% block title %}{{ o.title }} · Agent de stage{% if send %}
-<section class="panel" id="envoi" {% if send.live %}data-watch-run="{{ o.id }}" data-run-state="{{ send.run.state }}"{% endif %}>
-  <header class="panel__head"><h2>Envoi</h2>
-    <span class="muted small">Plateforme : {{ send.target.platform }}{% if send.target.url %} · <a href="{{ send.target.url }}" target="_blank" rel="noopener noreferrer">formulaire</a>{% endif %}</span>
-  </header>
-  {% if o.status == "Envoyée" %}
-    <p class="ok">Candidature envoyée.{% if send.run and send.run.confirmation %} Confirmation de la plateforme : « {{ send.run.confirmation }} »{% endif %}</p>
-  {% elif send.target.blocked %}
-    <p class="notice">Pré-remplissage impossible : {{ send.target.blocked }}. Utilise la fiche ci-dessous pour candidater toi-même{% if send.target.url %} sur <a href="{{ send.target.url }}" target="_blank" rel="noopener noreferrer">la page de l'offre</a>{% endif %}.</p>
-  {% else %}
-    <p class="small">L'agent ouvre le formulaire dans une fenêtre visible, le remplit avec ton profil, joint le CV et la lettre, puis <b>s'arrête avant le bouton d'envoi</b>.
-      Il ne touche ni aux CAPTCHA, ni aux cases de consentement. Quand tu envoies, il détecte la confirmation et met à jour le statut.</p>
-    <div class="row">
-      <form method="post" action="/offres/{{ o.id }}/formulaire/analyser"><button class="btn" type="submit" data-busy="Analyse du formulaire…">Analyser le formulaire</button></form>
-      <form method="post" action="/offres/{{ o.id }}/formulaire/remplir"><button class="btn btn--primary" type="submit" {% if send.live %}disabled{% endif %}>Ouvrir et pré-remplir</button></form>
-    </div>
-  {% endif %}
-
-  {% if send.run %}
-    <h3 class="h3">Dernier passage : {{ send.run.mode }} · <span class="{{ 'ok' if send.run.state in ["confirmée", "analysée", "à toi d'envoyer"] else 'err' if send.run.state in ["erreur", "bloquée"] else '' }}">{{ send.run.state }}</span>
-      <span class="muted small">{{ send.run.started_at|fr_datetime }}</span></h3>
-    {% if send.run.message %}<p class="small">{{ send.run.message }}</p>{% endif %}
-    {% if send.run.state == "à toi d'envoyer" %}<p class="notice">La fenêtre est ouverte sur ton ordinateur. Vérifie, complète les champs signalés, coche ce qui te revient, puis clique sur le bouton d'envoi encadré en orange.</p>{% endif %}
-    {% if send.plan %}
-    <p class="small muted">{{ send.counts.get("rempli", 0) }} rempli(s) · {{ send.counts.get("manquant", 0) }} sans réponse · {{ send.counts.get("à toi", 0) }} à décider par toi · {{ send.counts.get("à vérifier", 0) }} à vérifier</p>
-    <table class="table">
-      <thead><tr><th>Champ du formulaire</th><th>Valeur</th><th>Statut</th><th>Origine</th></tr></thead>
-      <tbody>
-      {% for f in send.plan %}
-        <tr><td>{{ f.label }}{% if f.required %} <span class="err">*</span>{% endif %}</td>
-          <td class="small">{% if f.type == "file" and f.value %}{{ f.value.split("/")[-1].split("\\")[-1] }}{% else %}{{ (f.value or "")[:90] }}{% if f.value and f.value|length > 90 %}…{% endif %}{% endif %}</td>
-          <td><span class="tag tag--{{ {'rempli':'ok','manquant':'err','à toi':'warn','à vérifier':'warn'}.get(f.status, '') }}">{{ f.status }}</span></td>
-          <td class="muted small">{{ f.source }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% endif %}
-    {% if send.missing %}
-    <h3 class="h3">Questions sans réponse</h3>
-    <form method="post" action="/offres/{{ o.id }}/reponses" class="stack">
-      {% for f in send.missing if f.type != "file" %}
-        <input type="hidden" name="q{{ loop.index0 }}" value="{{ f.label }}">
-        <label>{{ f.label }}{% if f.options %} <span class="muted">(choix : {{ f.options|reject("in", ["Select...", "Sélectionner", ""])|join(" / ") }})</span>{% endif %}
-          <input name="a{{ loop.index0 }}" maxlength="2000"></label>
-      {% endfor %}
-      <p class="muted small">Tes réponses sont gardées et réutilisées pour les questions semblables des prochains formulaires. Pour l'autorisation de travail ou la gratification, complète plutôt ton profil.</p>
-      <button class="btn" type="submit">Enregistrer mes réponses</button>
-    </form>
-    {% endif %}
-  {% endif %}
-
-  {% if send.sheet and o.status == "Prête à envoyer" %}
-  <details class="sheet" {% if send.target.blocked %}open{% endif %}>
-    <summary>Fiche pour candidater à la main</summary>
-    <table class="table">
-      <tbody>{% for r in send.sheet.lignes %}<tr><td>{{ r.champ }}</td><td><code>{{ r.valeur }}</code></td></tr>{% endfor %}</tbody>
-    </table>
-    <p class="small">Fichiers à joindre :
-      {% for k, path in send.sheet.fichiers.items() %}<a href="/documents/{{ docs.cv.id if k == 'resume_file' else docs.lettre.id }}/pdf">{{ path.split("/")[-1].split("\\")[-1] }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
-  </details>
-  {% endif %}
-
-  {% if o.status == "Prête à envoyer" %}
-  <h3 class="h3">Candidature par e-mail</h3>
-  {% if send.gmail %}
-  <form method="post" action="/offres/{{ o.id }}/brouillon" class="row row--end">
-    <label class="grow">Adresse du recruteur <input name="to" type="email" required value="{{ send.email_to or '' }}" placeholder="recrutement@entreprise.fr"></label>
-    <button class="btn" type="submit">Créer le brouillon dans Gmail</button>
-  </form>
-  <p class="muted small">Le brouillon contient l'e-mail validé, le CV et la lettre. Rien n'est envoyé : tu l'envoies depuis Gmail.</p>
-  {% else %}<p class="muted small">Configure Gmail dans .env pour créer un brouillon avec les pièces jointes.</p>{% endif %}
-  {% endif %}
-</section>
-{% endif %}
-{% endblock %}
+{% from "_macros.html" import cat_badge, doc_form, ring %}
+{% block title %}{{ o.title }} · Agent de stage{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="/offres">Offres</a> /</p>
 <div class="ohead">
@@ -89,7 +15,7 @@
     </p>
   </div>
   <div class="bigscore">
-    <span class="bigscore__v">{{ o.score if o.score is not none else "–" }}</span><span class="bigscore__max">/100</span>
+    {{ ring(o, "lg") }}
     {{ cat_badge(o.category) }}
   </div>
 </div>
@@ -108,7 +34,7 @@
     <ul class="crit">
       {% for c in d.criteria or [] %}
       <li>
-        <div class="crit__head"><span>{{ c.label }}</span><span class="mono">{{ "%g"|format(c.points) }} / {{ c.max }}</span></div>
+        <div class="crit__head"><span>{{ c.label }}</span><span class="num">{{ "%g"|format(c.points) }} / {{ c.max }}</span></div>
         <progress class="bar {% if c.points >= c.max * 0.8 %}bar--1{% elif c.points >= c.max * 0.45 %}bar--3{% else %}bar--5{% endif %}" max="{{ c.max }}" value="{{ c.points }}"></progress>
         <p class="crit__why">{{ c.reason }}</p>
       </li>
@@ -135,7 +61,7 @@
     </form>
     <h3 class="h3">Historique</h3>
     <ol class="history">
-      {% for h in history %}<li><span class="mono small">{{ h.at|fr_datetime }}</span> {{ h.to_status }}{% if h.note %} <span class="muted">· {{ h.note }}</span>{% endif %}</li>{% endfor %}
+      {% for h in history %}<li><span class="muted small num">{{ h.at|fr_datetime }}</span> {{ h.to_status }}{% if h.note %} <span class="muted">· {{ h.note }}</span>{% endif %}</li>{% endfor %}
     </ol>
     <form method="post" action="/offres/{{ o.id }}/notes" class="stack">
       <label>Notes personnelles<textarea name="notes" rows="4">{{ o.notes }}</textarea></label>

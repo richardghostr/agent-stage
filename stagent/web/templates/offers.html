@@ -1,53 +1,51 @@
 {% extends "base.html" %}
-{% from "_macros.html" import score_pill, cat_badge %}
+{% from "_macros.html" import offer_card %}
 {% block title %}Offres · Agent de stage{% endblock %}
 {% block content %}
 <div class="titlebar">
-  <h1 class="h1">Offres <span class="muted">({{ rows|length }})</span></h1>
+  <h1 class="h1">Offres <span class="h1__count" data-count>{{ rows|length }}</span></h1>
   <a class="btn" href="/offres/nouvelle">Ajouter une offre</a>
 </div>
 
-<form class="filters" method="get" action="/offres">
-  <label>Recherche <input type="search" name="q" value="{{ f.q }}" placeholder="titre, entreprise, ville"></label>
-  <label>Pertinence
-    <select name="cat"><option value="">Toutes sauf incompatibles</option>
-      {% for c in CATEGORIES %}<option {% if f.cat == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+{# Pastilles de pertinence : un clic filtre sans tout reconfigurer #}
+<nav class="pills" aria-label="Filtrer par pertinence">
+  <a class="pill {{ 'is-on' if not f.cat and not f.tout }}" href="/offres?tri={{ f.tri }}">Toutes</a>
+  {% for c in CATEGORIES %}
+  <a class="pill pill--{{ loop.index }} {{ 'is-on' if f.cat == c }}" href="/offres?cat={{ c|urlencode }}&tri={{ f.tri }}">{{ c }}</a>
+  {% endfor %}
+</nav>
+
+<form class="filters" method="get" action="/offres" data-filters>
+  <label class="filters__q"><span class="sr-only">Recherche</span>
+    <input type="search" name="q" value="{{ f.q }}" placeholder="Filtrer par titre, entreprise ou ville  ( / )" data-quickfilter autocomplete="off"></label>
+  {% if f.cat %}<input type="hidden" name="cat" value="{{ f.cat }}">{% endif %}
   <label>Statut
-    <select name="statut"><option value="">Tous</option>
+    <select name="statut" data-autosubmit><option value="">Tous</option>
       {% for s in STATUSES %}<option {% if f.statut == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
   <label>Source
-    <select name="source"><option value="">Toutes</option>
+    <select name="source" data-autosubmit><option value="">Toutes</option>
       {% for s in all_sources %}<option {% if f.source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
   <label>Tri
-    <select name="tri">
-      <option value="score" {% if f.tri == "score" %}selected{% endif %}>Score</option>
+    <select name="tri" data-autosubmit>
+      <option value="score" {% if f.tri == "score" %}selected{% endif %}>Meilleur score</option>
       <option value="date" {% if f.tri == "date" %}selected{% endif %}>Plus récentes</option>
       <option value="maj" {% if f.tri == "maj" %}selected{% endif %}>Dernière mise à jour</option>
     </select></label>
-  <label class="check"><input type="checkbox" name="tout" value="1" {% if f.tout %}checked{% endif %}> Inclure expirées et incompatibles</label>
-  <button class="btn" type="submit">Filtrer</button>
+  <label class="check"><input type="checkbox" name="tout" value="1" {% if f.tout %}checked{% endif %} data-autosubmit> Expirées et incompatibles</label>
+  <noscript><button class="btn" type="submit">Filtrer</button></noscript>
 </form>
 
 {% if rows %}
-<table class="table table--offers">
-  <thead><tr><th>Score</th><th>Offre</th><th>Pertinence</th><th>Statut</th><th>Vue le</th></tr></thead>
-  <tbody>
-  {% for o in rows %}
-    <tr class="{% if o.expired %}is-expired{% endif %}">
-      <td>{{ score_pill(o) }}</td>
-      <td><a class="strong" href="/offres/{{ o.id }}">{{ o.title }}</a>
-        <div class="muted small">{{ o.company or "?" }}{% if o.location %} · {{ o.location }}{% endif %} · {{ o.source }}</div></td>
-      <td>{{ cat_badge(o.category) }}</td>
-      <td>{{ o.status }}{% if o.expired %} <span class="tag">retirée</span>{% endif %}</td>
-      <td class="nowrap">{{ o.first_seen|fr_date }}</td>
-    </tr>
-  {% endfor %}
-  </tbody>
-</table>
+<ul class="cards cards--list" data-offers>{% for o in rows %}{{ offer_card(o) }}{% endfor %}</ul>
+<p class="empty" data-noresult hidden>Aucune offre ne contient ce texte. <a href="/offres?tout=1">Chercher aussi dans les offres masquées</a></p>
 {% else %}
-<p class="empty">Aucune offre ne correspond à ces filtres.</p>
+<div class="emptystate">
+  <p><b>Aucune offre ne correspond à ces filtres.</b></p>
+  <p class="muted"><a href="/offres">Retirer les filtres</a> ou lance une recherche.</p>
+</div>
 {% endif %}
 {% if not f.tout and not f.cat and n_incompatible %}
-<p class="muted small">{{ n_incompatible }} offre(s) incompatible(s) masquée(s). <a href="/offres?cat=Incompatible">Les voir</a></p>
+<p class="muted small">{{ n_incompatible }} offre{{ "s" if n_incompatible > 1 }} incompatible{{ "s" if n_incompatible > 1 }} masquée{{ "s" if n_incompatible > 1 }}. <a href="/offres?cat=Incompatible">Les voir</a></p>
 {% endif %}
+<p class="muted small kbdhint">Astuce : <kbd>J</kbd> et <kbd>K</kbd> pour parcourir, <kbd>Entrée</kbd> pour ouvrir.</p>
 {% endblock %}

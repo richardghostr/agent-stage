@@ -6,6 +6,8 @@ import hashlib
 import json
 import logging
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -111,44 +113,60 @@ def upsert(s: Session, raw: RawOffer, report: RunReport) -> Offer:
     return offer
 
 
-def run_source(job: sources.SourceJob, http: Http) -> RunReport:
-    report = RunReport(job.ref)
-    started = now()
-    with db.session() as s:
-        run = SourceRun(source=job.ref, started_at=started)
-        s.add(run)
-        s.commit()
-        try:
-            raws = job.run(http)
-            report.fetched = len(raws)
-            seen_ids = set()
-            for raw in raws:
-                if not raw.title or not raw.url:
-                    continue
-                upsert(s, raw, report)
-                seen_ids.add(raw.source_id)
-                report.kept += 1
-            if job.complete_listing:
-                report.expired = expire_missing(s, job.ref, seen_ids)
-            run.ok = True
-            run.message = f"{report.new} nouvelle(s), {report.updated} mise(s) à jour, {report.expired} retirée(s)"
-        except SourceError as exc:
-            report.ok, report.message = False, str(exc)
-            s.rollback()  # annule les offres partielles ; le message est posé ensuite pour ne pas être effacé
-            run.message = report.message[:500]
-            s.add(run)
-        except Exception as exc:  # noqa: BLE001 - une source en panne ne doit pas bloquer les autres
+def fetch_source(job: sources.SourceJob, http: Http) -> tuple[list[RawOffer] | None, Exception | None]:
+    """Partie réseau (lente) : exécutée en parallèle, sans toucher à la base."""
+    try:
+        return job.run(http), None
+    except Exception as exc:  # noqa: BLE001 - une source en panne ne doit pas bloquer les autres
+        if not isinstance(exc, SourceError):
             log.exception("source %s en erreur", job.ref)
-            report.ok, report.message = False, f"erreur inattendue : {type(exc).__name__}: {exc}"
-            s.rollback()
-            run.message = report.message[:500]
-            s.add(run)
+        return None, exc
+
+
+def store_source(job: sources.SourceJob, raws: list[RawOffer] | None, error: Exception | None,
+                 started: datetime | None = None) -> RunReport:
+    """Partie base de données (rapide) : une source à la fois, dans une seule transaction."""
+    report = RunReport(job.ref)
+    with db.session() as s:
+        run = SourceRun(source=job.ref, started_at=started or now())
+        if error is None:
+            try:
+                report.fetched = len(raws or [])
+                seen_ids = set()
+                for raw in raws or []:
+                    if not raw.title or not raw.url:
+                        continue
+                    upsert(s, raw, report)
+                    seen_ids.add(raw.source_id)
+                    report.kept += 1
+                if job.complete_listing:
+                    report.expired = expire_missing(s, job.ref, seen_ids)
+                run.ok = True
+                run.message = f"{report.new} nouvelle(s), {report.updated} mise(s) à jour, {report.expired} retirée(s)"
+            except Exception as exc:  # noqa: BLE001
+                log.exception("enregistrement %s en erreur", job.ref)
+                s.rollback()
+                error = exc
+        if error is not None:
+            report.ok = False
+            report.message = str(error) if isinstance(error, SourceError) else f"erreur inattendue : {type(error).__name__}: {error}"
+            report.new = report.updated = report.expired = 0
+            report.new_ids = []
+            run.ok, run.message = False, report.message[:500]
+        else:
+            report.message = run.message
         run.finished_at = now()
         run.fetched, run.kept, run.new = report.fetched, report.kept, report.new
-        db.log(s, "collecte", f"{job.ref} : {run.message}")
         s.add(run)
+        db.log(s, "collecte", f"{job.ref} : {run.message}")
         s.commit()
     return report
+
+
+def run_source(job: sources.SourceJob, http: Http) -> RunReport:
+    started = now()
+    raws, error = fetch_source(job, http)
+    return store_source(job, raws, error, started)
 
 
 def expire_missing(s: Session, source_ref: str, seen_ids: set[str]) -> int:
@@ -164,14 +182,44 @@ def expire_missing(s: Session, source_ref: str, seen_ids: set[str]) -> int:
     return n
 
 
-def collect(only: str | None = None, http: Http | None = None) -> list[RunReport]:
+# État de la collecte en cours, lu par l'interface pour afficher la progression en direct.
+progress: dict = {"running": False, "total": 0, "done": 0, "new": 0, "sources": []}
+_progress_lock = threading.Lock()
+
+
+def _set_progress(**kw) -> None:
+    with _progress_lock:
+        progress.update(kw)
+
+
+def collect(only: str | None = None, http: Http | None = None, workers: int = 8) -> list[RunReport]:
+    """Interroge toutes les sources en parallèle (réseau), puis enregistre au fil de l'eau (base)."""
     http = http or Http()
-    reports = []
-    for job in sources.jobs():
-        if only and job.ref != only and not job.ref.startswith(only + ":"):
-            continue
-        reports.append(run_source(job, http))
-    score_all()
+    selected = [j for j in sources.jobs() if not only or j.ref == only or j.ref.startswith(only + ":")]
+    rows = [{"ref": j.ref, "label": j.label, "state": "en attente", "new": 0, "message": ""} for j in selected]
+    _set_progress(running=True, total=len(selected), done=0, new=0, sources=rows, started=now().isoformat())
+    by_ref = {r["ref"]: r for r in rows}
+    reports: list[RunReport] = []
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(selected) or 1)), thread_name_prefix="source") as pool:
+            futures = {}
+            for job in selected:
+                by_ref[job.ref]["state"] = "en cours"
+                futures[pool.submit(fetch_source, job, http)] = (job, now())
+            for fut in as_completed(futures):
+                job, started = futures[fut]
+                raws, error = fut.result()
+                rep = store_source(job, raws, error, started)
+                reports.append(rep)
+                row = by_ref[job.ref]
+                row.update(state="ok" if rep.ok else "erreur", new=rep.new, message=rep.message)
+                _set_progress(done=progress["done"] + 1, new=progress["new"] + rep.new)
+        order = {j.ref: i for i, j in enumerate(selected)}
+        reports.sort(key=lambda r: order.get(r.source, 0))
+        _set_progress(state="notation")
+        score_all()
+    finally:
+        _set_progress(running=False, finished=now().isoformat())
     return reports
 
 
@@ -212,6 +260,18 @@ def score_all(force: bool = False) -> int:
             db.log(s, "notation", f"{n} offre(s) notée(s)")
         s.commit()
     return n
+
+
+def add_raw(raw: RawOffer, label: str = "ajout") -> tuple[int, bool]:
+    """Enregistre et note une offre isolée. Renvoie (id, nouvelle ?)."""
+    report = RunReport(raw.source_ref)
+    with db.session() as s:
+        offer = upsert(s, raw, report)
+        db.log(s, label, f"offre {offer.id} : {raw.title[:80]}")
+        s.commit()
+        oid = offer.id
+    score_all()
+    return oid, bool(report.new)
 
 
 def add_manual(title: str, company: str | None, location: str | None, url: str | None, description: str) -> int:

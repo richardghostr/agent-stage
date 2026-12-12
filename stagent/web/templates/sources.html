@@ -1,45 +1,89 @@
 {% extends "base.html" %}
-{% block title %}Sources · Agent de stage<section class="panel">
-  <header class="panel__head"><h2>IA locale (rédaction des lettres)</h2></header>
-  <p>{% if ia[0] %}<span class="ok">prête</span>{% else %}<span class="err">indisponible</span>{% endif %} · {{ ia[1] }}</p>
-  <p class="muted small">Modèle : {{ ia_cfg.modele }} via Ollama ({{ ia_cfg.url }}). Sans IA, les lettres sont assemblées à partir d'un modèle et de tes faits.
-    Réglages dans <code>config/application.yaml</code>, rubrique <code>ia</code>.</p>
-</section>
-{% endblock %}
+{% block title %}Sources · Agent de stage{% endblock %}
 {% macro last_run(ref) -%}
   {%- set r = last.get(ref) -%}
-  {%- if r -%}<span class="{{ 'ok' if r.ok else 'err' }}">{{ 'ok' if r.ok else 'erreur' }}</span> <span class="muted small">{{ r.started_at|fr_datetime }} · {{ r.message }}</span>{%- else -%}<span class="muted small">jamais lancée</span>{%- endif -%}
+  {%- if r -%}<span class="{{ 'ok' if r.ok else 'err' }}">{{ 'ok' if r.ok else 'erreur' }}</span> <span class="muted small">{{ r.started_at|fr_datetime }} : {{ r.message }}</span>{%- else -%}<span class="muted small">jamais lancée</span>{%- endif -%}
 {%- endmacro %}
 {% macro actions(ref, active, removable=false) -%}
-  <form method="post" action="/sources/tester" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small" type="submit">Tester</button></form>
+  <form method="post" action="/sources/tester" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small" type="submit" data-busy="Test…">Tester</button></form>
   <form method="post" action="/sources/basculer" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small" type="submit">{{ "Désactiver" if active else "Activer" }}</button></form>
   {% if removable %}<form method="post" action="/sources/supprimer" class="inline"><input type="hidden" name="ref" value="{{ ref }}"><button class="btn btn--small btn--ghost" type="submit">Retirer</button></form>{% endif %}
 {%- endmacro %}
 {% block content %}
 <h1 class="h1">Sources d'offres</h1>
+<p class="lead-muted">Plus l'agent suit d'entreprises, plus il trouve d'offres. Toutes les sources sont interrogées en même temps à chaque recherche.</p>
+
+<section class="panel discover">
+  <header class="panel__head"><h2>Suivre des entreprises</h2></header>
+  <form method="post" action="/sources/chercher" class="discover__form">
+    <label class="grow">Noms d'entreprises, un par ligne ou séparés par des virgules
+      <textarea name="noms" rows="2" required placeholder="Doctolib, Qonto, Back Market">{{ searched|join(", ") }}</textarea></label>
+    <button class="btn btn--primary" type="submit" data-busy="Recherche des pages carrières…">Trouver leurs pages carrières</button>
+  </form>
+  <p class="muted small">L'agent essaie les {{ platforms|length }} plateformes qu'il sait lire ({{ platforms.values()|join(", ") }}) et te montre celles qui répondent vraiment. Rien n'est ajouté sans ton accord.</p>
+
+  {% if found is not none %}
+  <form method="post" action="/sources/suivre" class="found">
+    {% for r in found %}
+      <div class="found__co">
+        <strong>{{ r.nom }}</strong>
+        {% if r.pages %}
+          {% for pg in r.pages %}
+            {% set key = pg.plateforme ~ ":" ~ pg.id %}
+            <label class="found__page">
+              <input type="checkbox" name="page" value="{{ pg.plateforme }}|{{ pg.id }}|{{ r.nom }}" {% if key in followed %}disabled{% elif loop.first %}checked{% endif %}>
+              <span>{{ platforms[pg.plateforme] }} <span class="muted">({{ pg.id }})</span></span>
+              <span class="found__n">{% if key in followed %}déjà suivie{% else %}{{ pg.total }} offre{{ "s" if pg.total > 1 }}, dont {{ pg.stages }} stage{{ "s" if pg.stages > 1 }} ou alternance{{ "s" if pg.stages > 1 }}{% endif %}</span>
+            </label>
+          {% endfor %}
+        {% else %}
+          <span class="muted small">Aucune page trouvée. L'entreprise utilise peut-être une autre plateforme : ouvre une de ses offres et colle l'adresse ci-dessous, ou envoie ses offres avec le favori.</span>
+        {% endif %}
+      </div>
+    {% endfor %}
+    {% if found|selectattr("pages")|list %}<button class="btn btn--primary" type="submit">Suivre la sélection</button>{% endif %}
+  </form>
+  {% endif %}
+
+  {% if suggestions %}
+  <div class="suggest">
+    <p class="small muted">Idées d'entreprises qui recrutent souvent des stagiaires en data et en tech. Un clic lance la recherche de leur page carrière.</p>
+    <form method="post" action="/sources/chercher" class="chips chips--btn">
+      {% for n in suggestions %}<button type="submit" name="noms" value="{{ n }}" class="chip chip--btn">{{ n }}</button>{% endfor %}
+    </form>
+    <form method="post" action="/sources/chercher"><input type="hidden" name="noms" value="{{ suggestions[:12]|join(', ') }}">
+      <button class="btn btn--small" type="submit" data-busy="Recherche…">Chercher les 12 premières d'un coup</button></form>
+  </div>
+  {% endif %}
+
+  <details class="byurl">
+    <summary>Ajouter avec l'adresse de la page carrière</summary>
+    <form method="post" action="/sources/ajouter" class="row row--end">
+      <label class="grow">Adresse de la page carrière ou d'une offre <input name="url" type="url" required placeholder="https://jobs.lever.co/entreprise"></label>
+      <label>Nom de l'entreprise <input name="company"></label>
+      <button class="btn" type="submit">Ajouter</button>
+    </form>
+  </details>
+</section>
 
 <section class="panel">
-  <header class="panel__head"><h2>Pages carrières d'entreprises</h2><span class="muted small">API publiques des ATS : description complète, offres retirées détectées</span></header>
-  <form method="post" action="/sources/ajouter" class="row row--end">
-    <label class="grow">Adresse de la page carrière ou d'une offre <input name="url" type="url" required placeholder="https://jobs.lever.co/entreprise"></label>
-    <label>Nom de l'entreprise <input name="company"></label>
-    <button class="btn btn--primary" type="submit">Ajouter</button>
-  </form>
-  <p class="muted small">Plateformes reconnues : Greenhouse, Lever, Ashby, SmartRecruiters, Workable. Astuce : ouvre une offre de l'entreprise ; si son adresse contient l'un de ces noms, colle-la ici.</p>
+  <header class="panel__head"><h2>Entreprises suivies <span class="muted">({{ (cfg.pages_carrieres or [])|length }})</span></h2><span class="muted small">Description complète et offres retirées détectées</span></header>
+  {% if cfg.pages_carrieres %}
   <table class="table">
     <thead><tr><th>Entreprise</th><th>Plateforme</th><th>Dernier passage</th><th></th></tr></thead>
     <tbody>
-    {% for b in cfg.pages_carrieres or [] %}
+    {% for b in cfg.pages_carrieres %}
       {% set ref = b.plateforme ~ ":" ~ b.id %}
       {% set active = b.active is not defined or b.active %}
       <tr class="{% if not active %}is-expired{% endif %}">
         <td><strong>{{ b.entreprise or b.id }}</strong> <span class="muted small">{{ b.id }}</span></td>
-        <td>{{ b.plateforme }}</td><td>{{ last_run(ref) }}</td>
+        <td>{{ platforms.get(b.plateforme, b.plateforme) }}</td><td>{{ last_run(ref) }}</td>
         <td class="nowrap">{{ actions(ref, active, true) }}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  {% else %}<p class="empty">Aucune entreprise suivie. Commence par en chercher quelques-unes ci-dessus.</p>{% endif %}
 </section>
 
 <section class="panel">
@@ -47,23 +91,25 @@
   <table class="table">
     <thead><tr><th>Source</th><th>Accès</th><th>Dernier passage</th><th></th></tr></thead>
     <tbody>
-      <tr><td><strong>Adzuna</strong><div class="muted small">API officielle, extrait de description</div></td>
+      <tr><td><strong>Adzuna</strong><div class="muted small">API officielle, des milliers d'annonces, extrait de description</div></td>
         <td>{% if secrets.ADZUNA_APP_ID and secrets.ADZUNA_APP_KEY %}<span class="ok">clés présentes</span>{% else %}<span class="err">clés manquantes dans .env</span>{% endif %}</td>
         <td>{{ last_run("adzuna") }}</td><td class="nowrap">{{ actions("adzuna", cfg.adzuna and cfg.adzuna.active) }}</td></tr>
-      <tr><td><strong>France Travail</strong><div class="muted small">API officielle, peu de stages</div></td>
+      <tr><td><strong>France Travail</strong><div class="muted small">API officielle, surtout utile pour l'alternance</div></td>
         <td>{% if secrets.FT_CLIENT_ID and secrets.FT_CLIENT_SECRET %}<span class="ok">identifiants présents</span>{% else %}<span class="err">identifiants manquants dans .env</span>{% endif %}</td>
         <td>{{ last_run("france-travail") }}</td><td class="nowrap">{{ actions("france-travail", cfg.france_travail and cfg.france_travail.active) }}</td></tr>
-      <tr><td><strong>Alertes e-mail</strong><div class="muted small">LinkedIn, Welcome to the Jungle, Indeed, JobTeaser · lecture seule</div></td>
+      <tr><td><strong>Alertes e-mail</strong><div class="muted small">LinkedIn, Welcome to the Jungle, Indeed, JobTeaser : lecture de tes e-mails d'alerte</div></td>
         <td>{% if secrets.GMAIL_ADRESSE and secrets.GMAIL_MOT_DE_PASSE_APPLICATION %}<span class="ok">Gmail configuré</span>{% else %}<span class="err">Gmail non configuré dans .env</span>{% endif %}</td>
         <td>{{ last_run("email") }}</td><td class="nowrap">{{ actions("email", cfg.alertes_email and cfg.alertes_email.active) }}</td></tr>
     </tbody>
   </table>
+  <p class="muted small">Requêtes envoyées à Adzuna et France Travail quand tu n'en fixes pas (déduites de tes critères) : {{ auto_q|join(", ") }}.</p>
   <p class="muted small">« Tester » interroge la source sans rien enregistrer. Les clés restent dans le fichier .env, jamais dans la base.</p>
 </section>
+
 <section class="panel">
-  <header class="panel__head"><h2>IA locale (rédaction des lettres)</h2></header>
-  <p>{% if ia[0] %}<span class="ok">prête</span>{% else %}<span class="err">indisponible</span>{% endif %} · {{ ia[1] }}</p>
-  <p class="muted small">Modèle : {{ ia_cfg.modele }} via Ollama ({{ ia_cfg.url }}). Sans IA, les lettres sont assemblées à partir d'un modèle et de tes faits.
+  <header class="panel__head"><h2>IA locale (lecture des CV, rédaction des lettres)</h2></header>
+  <p>{% if ia[0] %}<span class="ok">prête</span>{% else %}<span class="err">indisponible</span>{% endif %} : {{ ia[1] }}</p>
+  <p class="muted small">Modèle : {{ ia_cfg.modele }} via Ollama ({{ ia_cfg.url }}). Sans IA, les lettres partent de ta lettre de base ou d'un modèle rempli avec tes faits.
     Réglages dans <code>config/application.yaml</code>, rubrique <code>ia</code>.</p>
 </section>
 {% endblock %}

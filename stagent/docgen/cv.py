@@ -234,23 +234,81 @@ def render_tex(profile: dict, data: CvData) -> str:
 A4_HEIGHT_PX = 1122  # 297 mm à 96 ppp
 
 
+class _PdfRenderer:
+    """Un seul Chromium, gardé ouvert quelques minutes et partagé par toutes les préparations.
+
+    Lancer Chromium coûte 1 à 3 s ; un dossier en demande 2 ou 3 et une préparation en lot des dizaines.
+    Playwright (API synchrone) doit rester dans le thread qui l'a démarré : un thread dédié reçoit les travaux.
+    """
+
+    IDLE = 180  # secondes sans travail avant de fermer le navigateur
+
+    def __init__(self) -> None:
+        import queue
+        import threading
+
+        self._q: "queue.Queue" = queue.Queue()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def render(self, src: Path, dest: Path) -> float:
+        from concurrent.futures import Future
+        import threading
+
+        fut: Future = Future()
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._loop, name="pdf", daemon=True)
+                self._thread.start()
+            self._q.put((src, dest, fut))
+        return fut.result(timeout=120)
+
+    def _loop(self) -> None:
+        import queue
+
+        from playwright.sync_api import sync_playwright
+
+        pw = sync_playwright().start()
+        browser = None
+        try:
+            while True:
+                try:
+                    src, dest, fut = self._q.get(timeout=self.IDLE)
+                except queue.Empty:
+                    with self._lock:
+                        if self._q.empty():
+                            return
+                    continue
+                try:
+                    if browser is None or not browser.is_connected():
+                        browser = pw.chromium.launch()
+                    page = browser.new_page()
+                    try:
+                        page.goto(src.resolve().as_uri(), wait_until="load")
+                        page.evaluate("document.fonts.ready")
+                        height = page.evaluate("(document.querySelector('.page') || document.body).scrollHeight")
+                        page.pdf(path=str(dest), format="A4", print_background=True,
+                                 margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})
+                    finally:
+                        page.close()
+                    fut.set_result(height)
+                except Exception as exc:  # noqa: BLE001 - transmis à l'appelant
+                    fut.set_exception(exc)
+        finally:
+            try:
+                if browser is not None:
+                    browser.close()
+            finally:
+                pw.stop()
+
+
+_renderer = _PdfRenderer()
+
+
 def to_pdf(html_text: str, dest: Path, browser=None) -> int:
     """Écrit le PDF et renvoie le nombre de pages estimé (hauteur du contenu / hauteur A4)."""
-    from playwright.sync_api import sync_playwright
-
     dest.parent.mkdir(parents=True, exist_ok=True)
     src = dest.with_suffix(".html")
     src.write_text(html_text, encoding="utf-8")
-    with sync_playwright() as pw:
-        b = browser or pw.chromium.launch()
-        try:
-            page = b.new_page()
-            page.goto(src.resolve().as_uri())
-            page.wait_for_load_state("networkidle")
-            page.evaluate("document.fonts.ready")
-            height = page.evaluate("document.querySelector('.page').scrollHeight")
-            page.pdf(path=str(dest), format="A4", print_background=True, margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})
-        finally:
-            if browser is None:
-                b.close()
+    height = _renderer.render(src, dest)
     return max(1, -(-int(height) // A4_HEIGHT_PX))

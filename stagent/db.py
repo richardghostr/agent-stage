@@ -160,6 +160,8 @@ def engine():
             cur = conn.cursor()
             cur.execute("PRAGMA journal_mode=WAL")
             cur.execute("PRAGMA foreign_keys=ON")
+            cur.execute("PRAGMA synchronous=NORMAL")   # sûr en WAL, bien plus rapide
+            cur.execute("PRAGMA busy_timeout=5000")    # l'interface attend au lieu d'échouer pendant une collecte
             cur.close()
 
         SQLModel.metadata.create_all(_engine)

@@ -3,13 +3,39 @@
 {% block content %}
 <p class="crumbs"><a href="/offres">Offres</a> /</p>
 <h1 class="h1">Ajouter une offre</h1>
-<p class="muted">Pour une annonce vue ailleurs (forum, réseau, site sans alerte). Elle sera notée comme les autres.</p>
-<form method="post" action="/offres/nouvelle" class="panel stack narrow">
-  <label>Intitulé * <input name="title" required maxlength="200"></label>
-  <label>Entreprise <input name="company" maxlength="120"></label>
-  <label>Lieu <input name="location" maxlength="120" placeholder="ex. Paris, La Défense"></label>
-  <label>Lien de l'annonce <input name="url" type="url" placeholder="https://"></label>
-  <label>Description complète <textarea name="description" rows="12"></textarea></label>
+
+{% if message %}<p class="flash flash--{{ kind }}" role="status">{{ message }}</p>{% endif %}
+
+<div class="addgrid">
+  <section class="panel addlink">
+    <h2>Le plus rapide : colle le lien</h2>
+    <p class="muted">Pages carrières, Welcome to the Jungle, sites d'entreprises… L'agent lit l'annonce, la note et l'ajoute.</p>
+    <form method="post" action="/offres/depuis-lien" class="addlink__form">
+      <label class="grow"><span class="sr-only">Lien de l'annonce</span><input name="url" type="url" required placeholder="https://…" value="{{ d.url if d and not d.description else '' }}"></label>
+      <button class="btn btn--primary" type="submit" data-busy="Lecture…">Lire l'annonce</button>
+    </form>
+  </section>
+
+  <section class="panel bm">
+    <h2>Depuis LinkedIn, Indeed ou n'importe quel site</h2>
+    <p class="muted">Ces sites interdisent la lecture automatique. Le favori lit seulement la page que tu as ouverte, et l'envoie ici pour que tu confirmes.</p>
+    <ol class="bm__steps">
+      <li>Affiche la barre de favoris de ton navigateur (<kbd>Ctrl</kbd> <kbd>Maj</kbd> <kbd>B</kbd>).</li>
+      <li>Fais glisser ce bouton dedans : <a class="bm__btn" href="{{ bookmarklet }}" data-bookmarklet>Envoyer à l'agent</a></li>
+      <li>Sur une offre, clique sur le favori. Astuce : sélectionne d'abord le texte de l'annonce pour un résultat plus propre.</li>
+    </ol>
+  </section>
+</div>
+
+<form method="post" action="/offres/nouvelle" class="panel stack narrow manual" id="manuel">
+  <h2>{% if d and d.description %}Vérifie puis ajoute{% else %}Ou saisis-la à la main{% endif %}</h2>
+  <label>Intitulé * <input name="title" required maxlength="200" value="{{ d.title or '' }}"></label>
+  <div class="row">
+    <label>Entreprise <input name="company" maxlength="120" value="{{ d.company or '' }}"></label>
+    <label>Lieu <input name="location" maxlength="120" placeholder="Paris, La Défense…" value="{{ d.location or '' }}"></label>
+  </div>
+  <label>Lien de l'annonce <input name="url" type="url" placeholder="https://" value="{{ d.url or '' }}"></label>
+  <label>Description complète <textarea name="description" rows="14">{{ d.description or '' }}</textarea></label>
   <button class="btn btn--primary" type="submit">Ajouter et noter</button>
 </form>
 {% endblock %}

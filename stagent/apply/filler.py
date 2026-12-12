@@ -66,6 +66,10 @@ def target(offer_url: str, apply_url: str | None, source: str) -> Target:
         return Target(apply_url or (url.rstrip("/") + "/apply/" if "/j/" in url and not url.rstrip("/").endswith("apply") else url), "workable")
     if "smartrecruiters.com" in host:
         return Target(url, "smartrecruiters")
+    if "recruitee.com" in host:
+        return Target(apply_url or (url.rstrip("/") + "/c/new" if "/o/" in url and not apply_url else url), "recruitee")
+    if "personio." in host:
+        return Target(url, "personio")
     return Target(url, "site de l'entreprise")
 
 

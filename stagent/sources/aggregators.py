@@ -16,12 +16,32 @@ from .base import Http, RawOffer, SourceError, parse_date
 IDF_DEPARTMENTS = ["75", "77", "78", "91", "92", "93", "94", "95"]
 
 
+def auto_queries(limit: int = 8) -> list[str]:
+    """Requêtes déduites de tes critères : « stage data analyst », « alternance data analyst »…"""
+    crit = config.read_yaml(config.CRITERIA_FILE)
+    contrat = crit.get("contrat") or "stage"
+    kinds = contrat if isinstance(contrat, list) else [contrat]
+    cibles = [t.strip() for t in crit.get("intitules_cibles") or [] if len(t.strip()) >= 4]
+    titles = sorted(dict.fromkeys(cibles), key=lambda t: " " not in t)[:limit]  # les intitulés précis d'abord
+    if not titles:
+        titles = ["data", "développeur"]
+    out = [f"{k} {t}" for t in titles for k in kinds]
+    return list(dict.fromkeys(out))[: limit * len(kinds)]
+
+
+def _queries(settings: dict, key: str) -> list[str]:
+    q = settings.get(key)
+    if not q or q == "auto" or q == ["auto"]:
+        return auto_queries()
+    return list(q)
+
+
 def adzuna(http: Http, settings: dict) -> list[RawOffer]:
     app_id, app_key = config.secret("ADZUNA_APP_ID"), config.secret("ADZUNA_APP_KEY")
     if not (app_id and app_key):
         raise SourceError("clés Adzuna absentes : renseigne ADZUNA_APP_ID et ADZUNA_APP_KEY dans .env")
     out: dict[str, RawOffer] = {}
-    for query in settings.get("requetes") or []:
+    for query in _queries(settings, "requetes"):
         for page in range(1, int(settings.get("pages", 2)) + 1):
             data = http.get_json(
                 f"https://api.adzuna.com/v1/api/jobs/fr/search/{page}",
@@ -91,8 +111,10 @@ def _ft_token(http: Http) -> str:
 def france_travail(http: Http, settings: dict) -> list[RawOffer]:
     token = _ft_token(http)
     out: dict[str, RawOffer] = {}
-    for kw in settings.get("mots_cles") or []:
-        for dep in settings.get("departements") or IDF_DEPARTMENTS:
+    deps = [str(d) for d in settings.get("departements") or IDF_DEPARTMENTS]
+    groups = [",".join(deps[i:i + 5]) for i in range(0, len(deps), 5)]  # l'API accepte 5 départements par requête
+    for kw in _queries(settings, "mots_cles"):
+        for dep in groups:
             r = http.client.get(
                 "https://api.francetravail.io/partenaire/offresdemploi/v2/offres/search",
                 params={"motsCles": kw, "departement": dep, "range": "0-149", "publieeDepuis": settings.get("jours_max", 31)},

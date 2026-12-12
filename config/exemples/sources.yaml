@@ -1,8 +1,8 @@
 # Sources d'offres. Modifiables depuis la page « Sources » de l'application.
 #
 # 1. Pages carrières d'entreprises sur un ATS à API publique (Greenhouse, Lever, Ashby,
-#    SmartRecruiters, Workable). Ajoute une entreprise en collant l'adresse de sa page
-#    carrière dans l'application : la plateforme et l'identifiant sont détectés.
+#    SmartRecruiters, Workable, Recruitee, Personio). Le plus simple : page « Sources » >
+#    « Suivre des entreprises », tape leurs noms, l'agent trouve leurs pages carrières.
 #    Les entreprises ci-dessous sont des exemples (offres data à Paris) : remplace-les par les tiennes.
 #    Le bouton « Tester » de l'application confirme qu'une page répond.
 pages_carrieres:
@@ -18,19 +18,15 @@ adzuna:
   ou: Ile-de-France        # ta région ou ta ville (ex. Lyon)
   pages: 2
   jours_max: 30
-  requetes:
-    - stage data scientist
-    - stage data analyst
-    - stage data engineer
-    - stage machine learning
-    - stage intelligence artificielle
-    - internship data science
+  # « auto » : requêtes déduites de tes critères (contrat + intitulés visés). Ou ta propre liste :
+  # requetes: [stage data analyst, stage data engineer]
+  requetes: auto
 
 # 3. France Travail : API officielle (application à créer sur francetravail.io).
 france_travail:
   active: false
   jours_max: 31
-  mots_cles: [stage data, stage machine learning, stage intelligence artificielle]
+  mots_cles: auto            # ou ta liste : [stage data, alternance data]
   departements: ['75', '92', '93', '94', '91', '78', '95', '77']   # numéros de tes départements
 
 # 4. Alertes e-mail : LinkedIn, Welcome to the Jungle, Indeed, JobTeaser.

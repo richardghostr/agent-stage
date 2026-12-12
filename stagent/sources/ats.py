@@ -7,11 +7,15 @@ On ne garde que les offres de stage. Formats tirés des documentations publiques
 - Ashby Job Posting API     : api.ashbyhq.com/posting-api/job-board/{id}
 - SmartRecruiters Posting API : api.smartrecruiters.com/v1/companies/{id}/postings
 - Workable (widget public)  : apply.workable.com/api/v1/widget/accounts/{id}?details=true
+- Recruitee Careers Site API : {id}.recruitee.com/api/offers/
+- Personio (flux XML public) : {id}.jobs.personio.de/xml
 """
 
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 from .base import Http, RawOffer, SourceError, html_to_text, looks_like_internship, parse_date
@@ -156,13 +160,68 @@ def workable(http: Http, board: str, company: str | None) -> list[RawOffer]:
     return out
 
 
+def recruitee(http: Http, board: str, company: str | None) -> list[RawOffer]:
+    data = http.get_json(f"https://{board}.recruitee.com/api/offers/")
+    out = []
+    for j in data.get("offers", []):
+        title = j.get("title", "")
+        emp = j.get("employment_type_code") or ""
+        if not looks_like_internship(title, emp.replace("_", " "), j.get("category_code")):
+            continue
+        desc = html_to_text(j.get("description")) + ("\n\n" + html_to_text(j.get("requirements")) if j.get("requirements") else "")
+        loc = j.get("location") or ", ".join(x for x in (j.get("city"), j.get("country")) if x)
+        out.append(RawOffer(
+            source="recruitee", source_ref=f"recruitee:{board}", source_id=str(j.get("id") or j.get("slug")),
+            url=j.get("careers_url") or f"https://{board}.recruitee.com/o/{j.get('slug')}",
+            apply_url=j.get("careers_apply_url"),
+            title=title, company=j.get("company_name") or company or board,
+            location=loc or None, description=desc.strip(),
+            published_at=parse_date(j.get("published_at") or j.get("created_at")),
+            contract_hint=emp or None,
+            remote_hint="remote" if j.get("remote") else None,
+        ))
+    return out
+
+
+def personio(http: Http, board: str, company: str | None) -> list[RawOffer]:
+    raw = http.get_text(f"https://{board}.jobs.personio.de/xml", params={"language": "fr"})
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise SourceError(f"Personio : flux illisible pour « {board} »") from exc
+    out = []
+    for pos in root.iter("position"):
+        g = lambda tag: (pos.findtext(tag) or "").strip()  # noqa: E731
+        title = g("name")
+        if not looks_like_internship(title, g("employmentType"), g("seniority")):
+            continue
+        parts = []
+        for d in pos.iter("jobDescription"):
+            parts.append(f"{(d.findtext('name') or '').strip()}\n{html_to_text(d.findtext('value'))}")
+        jid = g("id")
+        out.append(RawOffer(
+            source="personio", source_ref=f"personio:{board}", source_id=jid,
+            url=f"https://{board}.jobs.personio.de/job/{jid}",
+            title=title, company=g("subcompany") or company or board,
+            location=g("office") or None, description="\n\n".join(parts).strip(),
+            published_at=parse_date(g("createdAt")),
+            contract_hint=" ".join(x for x in (g("employmentType"), g("schedule")) if x) or None,
+        ))
+    return out
+
+
 FETCHERS: dict[str, Callable[[Http, str, str | None], list[RawOffer]]] = {
     "greenhouse": greenhouse,
     "lever": lever,
     "ashby": ashby,
     "smartrecruiters": smartrecruiters,
     "workable": workable,
+    "recruitee": recruitee,
+    "personio": personio,
 }
+
+PLATFORM_LABELS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "smartrecruiters": "SmartRecruiters",
+                   "workable": "Workable", "recruitee": "Recruitee", "personio": "Personio"}
 
 URL_PATTERNS = [
     ("greenhouse", re.compile(r"(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io/(?:embed/job_board\?for=)?([\w-]+)")),
@@ -171,6 +230,8 @@ URL_PATTERNS = [
     ("ashby", re.compile(r"jobs\.ashbyhq\.com/([\w.%-]+)")),
     ("smartrecruiters", re.compile(r"(?:jobs|careers)\.smartrecruiters\.com/([\w-]+)")),
     ("workable", re.compile(r"apply\.workable\.com/([\w-]+)")),
+    ("recruitee", re.compile(r"([\w-]+)\.recruitee\.com")),
+    ("personio", re.compile(r"([\w-]+)\.jobs\.personio\.(?:de|com)")),
 ]
 
 
@@ -181,3 +242,78 @@ def detect(url: str) -> tuple[str, str] | None:
         if m and m.group(1) not in {"embed", "jobs", "v1", "api"}:
             return platform, m.group(1)
     return None
+
+
+# ---------- Trouver la page carrière d'une entreprise à partir de son nom ----------
+
+def slug_candidates(name: str) -> list[str]:
+    """Identifiants plausibles : « BNP Paribas » -> bnpparibas, bnp-paribas, bnp_paribas, bnp…"""
+    import unicodedata
+    base = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    base = re.sub(r"\b(sas|sa|group|groupe|inc|ltd)\b", " ", base)
+    words = re.findall(r"[a-z0-9]+", base)
+    if not words:
+        return []
+    cands = ["".join(words), "-".join(words), words[0]]
+    if len(words) >= 2 and words[-1] in ("ai", "io", "co"):
+        cands.insert(0, ".".join(words))
+    if name.strip().lower().endswith((".ai", ".io")):
+        cands.insert(0, name.strip().lower())
+    seen, out = set(), []
+    for c in cands:
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out[:4]
+
+
+def _probe(http: Http, platform: str, slug: str) -> dict | None:
+    """Une page répond-elle ? Renvoie le nombre d'offres (toutes) et de stages."""
+    try:
+        if platform == "greenhouse":
+            jobs = http.get_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs").get("jobs", [])
+            titles = [j.get("title", "") for j in jobs]
+        elif platform == "lever":
+            data = http.get_json(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"})
+            if not isinstance(data, list):
+                return None
+            titles = [j.get("text", "") + " " + str((j.get("categories") or {}).get("commitment") or "") for j in data]
+        elif platform == "ashby":
+            titles = [j.get("title", "") + " " + str(j.get("employmentType") or "")
+                      for j in http.get_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}").get("jobs", [])]
+        elif platform == "smartrecruiters":
+            data = http.get_json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings", params={"limit": 100})
+            if not data.get("totalFound"):
+                return None
+            titles = [j.get("name", "") + " " + str((j.get("typeOfEmployment") or {}).get("label") or "") for j in data.get("content", [])]
+        elif platform == "workable":
+            titles = [j.get("title", "") + " " + str(j.get("employment_type") or "")
+                      for j in http.get_json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").get("jobs", [])]
+        elif platform == "recruitee":
+            titles = [j.get("title", "") + " " + str(j.get("employment_type_code") or "")
+                      for j in http.get_json(f"https://{slug}.recruitee.com/api/offers/").get("offers", [])]
+        elif platform == "personio":
+            root = ET.fromstring(http.get_text(f"https://{slug}.jobs.personio.de/xml"))
+            titles = [(p.findtext("name") or "") + " " + (p.findtext("employmentType") or "") for p in root.iter("position")]
+        else:
+            return None
+    except (SourceError, ET.ParseError, ValueError, AttributeError):
+        return None
+    return {"total": len(titles), "stages": sum(1 for t in titles if looks_like_internship(t))}
+
+
+def discover(http: Http, name: str, platforms: list[str] | None = None) -> list[dict]:
+    """Essaie les identifiants plausibles sur chaque plateforme, en parallèle (un site à la fois chacun)."""
+    platforms = platforms or list(FETCHERS)
+    tries = [(p, s) for p in platforms for s in slug_candidates(name)]
+    found: list[dict] = []
+    with ThreadPoolExecutor(max_workers=min(8, len(tries) or 1)) as pool:
+        for (p, s), res in zip(tries, pool.map(lambda t: _probe(http, *t), tries)):
+            if res is not None and res["total"] > 0:
+                found.append({"plateforme": p, "id": s, "entreprise": name.strip(), **res})
+    # une seule entrée par plateforme : celle qui a le plus d'offres
+    best: dict[str, dict] = {}
+    for f in found:
+        if f["plateforme"] not in best or f["total"] > best[f["plateforme"]]["total"]:
+            best[f["plateforme"]] = f
+    return sorted(best.values(), key=lambda f: (-f["stages"], -f["total"]))

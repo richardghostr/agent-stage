@@ -1,0 +1,16 @@
+{
+  "name": "Agent de stage",
+  "short_name": "Agent stage",
+  "description": "Recherche de stage et candidatures, en local.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b131d",
+  "theme_color": "#0b131d",
+  "lang": "fr",
+  "icons": [
+    {"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"},
+    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

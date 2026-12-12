@@ -8,6 +8,28 @@
   <span class="score score--{{ k }}" title="{{ o.category }}">{{ o.score if o.score is not none else "–" }}</span>
 {%- endmacro %}
 
+{% macro ring(o, size="") -%}
+  {%- set k = {"Très pertinente":"tp","Pertinente":"p","À examiner":"ex","Peu pertinente":"pp","Incompatible":"inc"}.get(o.category or "", "none") -%}
+  <span class="ring ring--{{ k }}{{ ' ring--' ~ size if size }}" data-ring="{{ o.score or 0 }}" title="{{ o.category or 'non notée' }} : {{ o.score if o.score is not none else '?' }}/100">
+    <span class="ring__v">{{ o.score if o.score is not none else "–" }}</span>
+  </span>
+{%- endmacro %}
+
+{% macro offer_card(o) -%}
+<li class="ocard{% if o.expired %} is-expired{% endif %}" data-offer data-href="/offres/{{ o.id }}"
+    data-search="{{ (o.title ~ ' ' ~ (o.company or '') ~ ' ' ~ (o.location or ''))|lower }}">
+  {{ ring(o) }}
+  <div class="ocard__main">
+    <a class="ocard__title" href="/offres/{{ o.id }}">{{ o.title }}</a>
+    <span class="ocard__meta"><span class="ocard__co">{{ o.company or "Entreprise inconnue" }}</span>{% if o.location %}<span class="ocard__loc">{{ o.location }}</span>{% endif %}</span>
+  </div>
+  <div class="ocard__side">
+    <span class="ocard__status">{{ o.status }}{% if o.expired %} · retirée{% endif %}</span>
+    <span class="ocard__date">{{ o.first_seen|fr_date }}</span>
+  </div>
+</li>
+{%- endmacro %}
+
 {% macro offer_row(o) -%}
 <li class="orow">
   {{ score_pill(o) }}

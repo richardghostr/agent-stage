@@ -2,33 +2,80 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b131d">
   <title>{% block title %}Agent de stage{% endblock %}</title>
+  <link rel="preload" href="/static/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
 </head>
-<body>
+<body data-collecting="{{ 1 if collecting else 0 }}">
+{% set nav_items = [("home", "Accueil", "/", "M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"),
+                    ("offers", "Offres", "/offres", "M4 7h16M4 12h16M4 17h10"),
+                    ("profile", "Profil", "/profil", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0"),
+                    ("criteria", "Critères", "/criteres", "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4"),
+                    ("sources", "Sources", "/sources", "M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0M12 12v8"),
+                    ("journal", "Journal", "/journal", "M6 4h12v16H6zM9 8h6M9 12h6M9 16h3")] %}
 <header class="top">
-  <a class="brand" href="/"><span class="brand__dot"></span>Agent de stage</a>
-  <nav aria-label="Navigation principale">
-    {% for key, label, url in [("home","Tableau de bord","/"),("offers","Offres","/offres"),("profile","Profil","/profil"),("criteria","Critères","/criteres"),("sources","Sources","/sources"),("journal","Journal","/journal")] %}
+  <a class="brand" href="/" aria-label="Agent de stage, accueil"><span class="brand__mark" aria-hidden="true"></span><span class="brand__name">Agent de stage</span></a>
+  <nav class="top__nav" aria-label="Navigation principale">
+    {% for key, label, url, icon in nav_items %}
       <a href="{{ url }}" {% if nav == key %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
   <form method="post" action="/collecter" class="top__run">
-    <button class="btn btn--primary" type="submit" {% if collecting %}disabled{% endif %} data-collect>
-      {% if collecting %}Recherche en cours…{% else %}Lancer une recherche{% endif %}
+    <button class="btn btn--primary btn--scan" type="submit" {% if collecting %}disabled{% endif %} data-collect title="Raccourci : R">
+      <span class="scan-dot" aria-hidden="true"></span><span data-collect-label>{% if collecting %}Recherche en cours{% else %}Lancer une recherche{% endif %}</span>
     </button>
   </form>
 </header>
-<main class="wrap">
+
+{# Progression en direct : remplie par app.js à partir de /etat #}
+<section class="live" data-live hidden aria-live="polite">
+  <div class="live__in wrap">
+    <div class="live__head">
+      <strong data-live-title>Recherche en cours</strong>
+      <span class="live__count" data-live-count></span>
+      <span class="live__bar"><span data-live-bar></span></span>
+    </div>
+    <ul class="live__list" data-live-list></ul>
+  </div>
+</section>
+
+<main class="wrap" id="contenu">
   {% set q = request.query_params %}
   {% if q.get('ok') %}<p class="flash flash--ok" role="status">{{ q.get('ok') }}</p>{% endif %}
   {% if q.get('info') %}<p class="flash flash--info" role="status">{{ q.get('info') }}</p>{% endif %}
   {% if q.get('err') %}<p class="flash flash--err" role="alert">{{ q.get('err') }}</p>{% endif %}
   {% block content %}{% endblock %}
 </main>
-<footer class="foot wrap">Local : tes données restent sur cet ordinateur. Aucune candidature n'est envoyée sans ton clic.</footer>
+<footer class="foot wrap">
+  <span>Tes données restent sur cet ordinateur. Aucune candidature n'est envoyée sans ton clic.</span>
+  <button type="button" class="linkish" data-shortcuts-open>Raccourcis clavier</button>
+</footer>
+
+<nav class="tabbar" aria-label="Navigation">
+  {% for key, label, url, icon in nav_items[:5] %}
+  <a href="{{ url }}" {% if nav == key %}aria-current="page"{% endif %}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg><span>{{ label }}</span>
+  </a>
+  {% endfor %}
+</nav>
+
+<dialog class="shortcuts" data-shortcuts>
+  <h2>Raccourcis clavier</h2>
+  <dl>
+    <dt><kbd>/</kbd></dt><dd>Chercher dans les offres</dd>
+    <dt><kbd>J</kbd> <kbd>K</kbd></dt><dd>Offre suivante, précédente</dd>
+    <dt><kbd>Entrée</kbd></dt><dd>Ouvrir l'offre sélectionnée</dd>
+    <dt><kbd>R</kbd></dt><dd>Lancer une recherche</dd>
+    <dt><kbd>G</kbd> puis <kbd>A</kbd>, <kbd>O</kbd>, <kbd>P</kbd>, <kbd>S</kbd></dt><dd>Aller à l'accueil, aux offres, au profil, aux sources</dd>
+    <dt><kbd>?</kbd></dt><dd>Afficher cette aide</dd>
+  </dl>
+  <form method="dialog"><button class="btn">Fermer</button></form>
+</dialog>
 <script src="/static/app.js" defer></script>
 </body>
 </html>

@@ -5,10 +5,12 @@ from __future__ import annotations
 import html
 import logging
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -72,13 +74,38 @@ def parse_date(value: Any) -> datetime | None:
 
 
 class Http:
-    """Client HTTP prudent : délai entre requêtes, nouvelles tentatives limitées, erreurs lisibles."""
+    """Client HTTP prudent et partagé entre threads.
+
+    - délai minimal entre deux requêtes vers un même site (les sites différents sont interrogés en parallèle) ;
+    - connexions réutilisées (keep-alive, HTTP/1.1), compression acceptée ;
+    - nouvelles tentatives limitées, erreurs lisibles.
+    """
 
     def __init__(self, client: httpx.Client | None = None, delay: float = 1.0, retries: int = 2):
-        self.client = client or httpx.Client(timeout=25, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+        self.client = client or httpx.Client(
+            timeout=httpx.Timeout(20, connect=8), follow_redirects=True,
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"},
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
         self.delay = delay
         self.retries = retries
-        self._last = 0.0
+        self._next: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _wait_turn(self, url: str) -> None:
+        """Réserve le prochain créneau pour ce site, puis attend hors du verrou."""
+        if not self.delay:
+            return
+        host = urlparse(url).netloc
+        with self._lock:
+            t = time.monotonic()
+            slot = max(t, self._next.get(host, 0.0))
+            self._next[host] = slot + self.delay
+        if slot > t:
+            time.sleep(slot - t)
+
+    def get_text(self, url: str, **kw) -> str:
+        return self._request("GET", url, **kw).text
 
     def get_json(self, url: str, **kw) -> Any:
         r = self._request("GET", url, **kw)
@@ -95,10 +122,7 @@ class Http:
     def _request(self, method: str, url: str, **kw) -> httpx.Response:
         last_exc: Exception | None = None
         for attempt in range(self.retries + 1):
-            wait = self.delay - (time.monotonic() - self._last)
-            if wait > 0:
-                time.sleep(wait)
-            self._last = time.monotonic()
+            self._wait_turn(url)
             try:
                 r = self.client.request(method, url, **kw)
             except httpx.HTTPError as exc:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,14 +17,15 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlmodel import col, func, select
 
-from .. import config, db, llm, notify, pipeline, profile as prof, scheduler, sources
+from .. import batch, config, db, llm, notify, pipeline, profile as prof, scheduler, sources
 from ..db import APPLIED, CATEGORIES, PREPARING, STATUSES, ActionLog, ApplicationRun, Document, Offer, SourceRun, StatusEvent
 from .. import profile_form as pf
 from ..apply import email_draft, filler, runner
 from ..docgen import package
 from ..scoring import WEIGHTS
 from ..skills import FAMILY_LABELS
-from ..sources import ats
+from ..skills import fold
+from ..sources import aggregators, ats, link
 from ..sources.base import Http, SourceError
 
 HERE = Path(__file__).parent
@@ -55,7 +58,8 @@ def create_app(with_scheduler: bool = True) -> FastAPI:
     @app.middleware("http")
     async def same_origin_only(request: Request, call_next):
         """Bloque les requêtes POST venues d'un autre site (protection CSRF pour une appli locale)."""
-        if request.method == "POST" and not same_origin(request):
+        # /offres/recevoir n'enregistre rien : il affiche un formulaire pré-rempli que tu confirmes (favori « Envoyer à l'agent »).
+        if request.method == "POST" and request.url.path != "/offres/recevoir" and not same_origin(request):
             return Response("Requête refusée : elle ne vient pas de l'agent de stage.", status_code=403, media_type="text/plain; charset=utf-8")
         response = await call_next(request)
         response.headers["X-Frame-Options"] = "DENY"
@@ -148,6 +152,27 @@ async def import_files(base: dict, cv_upload, letter_upload, replace_lists: bool
     return draft, " ".join(notes), " ".join(errors)
 
 
+# Favori « Envoyer à l'agent » : lit la page ouverte dans TON navigateur (aucune collecte automatique du site),
+# l'envoie dans un nouvel onglet de l'agent, où tu vérifies avant d'ajouter. Le séparateur ␞ isole les blocs JSON-LD.
+BOOKMARKLET = (
+    "javascript:(()=>{const d=document,f=d.createElement('form');f.method='post';f.target='_blank';"
+    "f.action='__ORIGIN__/offres/recevoir';f.acceptCharset='utf-8';"
+    "const ld=[...d.querySelectorAll('script[type=\"application/ld+json\"]')].map(s=>s.textContent).join('\\u241e');"
+    "const sel=String(getSelection()).trim();const m=d.querySelector('main,article,[role=main]')||d.body;"
+    "const v={url:location.href,title:d.title,ld:ld,text:(sel.length>80?sel:m.innerText).slice(0,30000)};"
+    "for(const k in v){const i=d.createElement('input');i.type='hidden';i.name=k;i.value=v[k];f.appendChild(i)}"
+    "d.body.appendChild(f);f.submit();f.remove()})()"
+)
+
+# Noms seulement : l'agent vérifie lui-même sur quelle plateforme chaque entreprise publie (rien n'est supposé).
+COMPANY_SUGGESTIONS = [
+    "Mistral AI", "Hugging Face", "Doctolib", "Qonto", "Alan", "Back Market", "Dataiku", "Datadog", "Criteo",
+    "Contentsquare", "Mirakl", "BlaBlaCar", "Ledger", "PayFit", "Swile", "Pennylane", "Algolia", "Spendesk",
+    "Owkin", "Shift Technology", "ManoMano", "Malt", "Aircall", "Botify", "Pigment", "Photoroom", "Agicap",
+    "Lucca", "Ankorstore", "Vestiaire Collective", "Getaround", "Sorare", "Deezer", "Withings", "Theodo", "Artefact",
+]
+
+
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
     ctx.setdefault("nav", name.split(".")[0])
     ctx["collecting"] = _collect_state["running"]
@@ -220,19 +245,44 @@ def register(app: FastAPI) -> None:
             missing = prof.missing_answers(prof.load())
         except prof.ProfileError:
             missing = []
+        with db.session() as s:
+            new_24h = s.exec(select(func.count()).select_from(Offer).where(Offer.first_seen >= pipeline.now() - pipeline.timedelta(hours=24),
+                                                                          Offer.category != "Incompatible")).one()
+        try:
+            prenom = prof.load()["identite"].get("prenom") or ""
+        except prof.ProfileError:
+            prenom = ""
+        n_sources = len(sources.jobs())
         return render(request, "home.html", stats=stats(), top=top, runs=runs, todo=todo, reminders=reminders,
-                      next_runs=scheduler.next_runs(), missing=missing, last=_collect_state["last"])
+                      next_runs=scheduler.next_runs(), missing=missing, last=_collect_state["last"], prenom=prenom,
+                      new_24h=new_24h, n_ready=len(batch.candidates(30)), lot=batch.state, n_sources=n_sources)
 
     @app.post("/collecter")
     def collect(source: str = Form("")):
         if _collect_state["running"]:
             return back("/", "Une recherche est déjà en cours.", "info")
         threading.Thread(target=_run_collect, args=(source or None,), daemon=True).start()
-        return back("/", "Recherche lancée. Rafraîchis la page dans une minute.", "info")
+        return back("/", "Recherche lancée : la progression s'affiche en haut de la page.", "info")
 
     @app.get("/etat")
     def state():
-        return JSONResponse({"running": _collect_state["running"]})
+        """Progression en direct (collecte et préparation en lot), interrogée par l'interface."""
+        p = dict(pipeline.progress)
+        return JSONResponse({"running": _collect_state["running"], "collecte": p,
+                             "lot": {k: v for k, v in batch.state.items() if k != "stop"}})
+
+    @app.post("/preparer-lot")
+    def batch_prepare(n: int = Form(5), score_min: int = Form(0)):
+        k = batch.start(max(1, min(n, 30)), score_min)
+        if not k:
+            msg = "Une préparation est déjà en cours." if batch.state["running"] else "Aucune offre pertinente sans dossier pour l'instant."
+            return back("/", msg, "info")
+        return back("/", f"Préparation de {k} dossier(s) lancée. Tu peux continuer à naviguer : rien ne sera envoyé sans toi.", "info")
+
+    @app.post("/preparer-lot/arreter")
+    def batch_stop():
+        batch.stop()
+        return back("/", "La préparation s'arrêtera après le dossier en cours.", "info")
 
     # ---------- Offres ----------
     @app.get("/offres", response_class=HTMLResponse)
@@ -259,14 +309,48 @@ def register(app: FastAPI) -> None:
         return render(request, "offers.html", rows=rows, f={"cat": cat, "statut": statut, "q": q, "source": source, "tri": tri, "tout": tout},
                       n_incompatible=n_incompatible, all_sources=src)
 
+    def new_offer_page(request: Request, draft: dict | None = None, message: str = "", kind: str = "info") -> HTMLResponse:
+        origin = f"{request.url.scheme}://{request.url.netloc}"
+        return render(request, "offer_new.html", nav="offers", d=draft or {}, message=message, kind=kind,
+                      bookmarklet=BOOKMARKLET.replace("__ORIGIN__", origin))
+
     @app.get("/offres/nouvelle", response_class=HTMLResponse)
-    def new_offer_form(request: Request):
-        return render(request, "offer_new.html", nav="offers")
+    def new_offer_form(request: Request, url: str = "", title: str = ""):
+        return new_offer_page(request, {"url": url, "title": title})
 
     @app.post("/offres/nouvelle")
     def new_offer(title: str = Form(...), company: str = Form(""), location: str = Form(""), url: str = Form(""), description: str = Form("")):
         oid = pipeline.add_manual(title.strip(), company.strip() or None, location.strip() or None, url.strip() or None, description)
         return back(f"/offres/{oid}", "Offre ajoutée et notée.")
+
+    @app.post("/offres/depuis-lien", response_class=HTMLResponse)
+    def new_offer_from_link(request: Request, url: str = Form(...)):
+        res = link.from_url(Http(delay=0, retries=1), url)
+        if res.offer:
+            oid, is_new = pipeline.add_raw(res.offer, "ajout par lien")
+            return back(f"/offres/{oid}", "Offre lue et notée." if is_new else "Cette offre était déjà connue : la voici, mise à jour.")
+        return new_offer_page(request, res.draft, res.message, "err" if not res.draft.get("description") else "info")
+
+    @app.post("/offres/recevoir", response_class=HTMLResponse)
+    async def receive_offer(request: Request):
+        """Reçoit la page envoyée par le favori. N'enregistre rien : affiche le formulaire pré-rempli à confirmer."""
+        form = await request.form()
+        url = str(form.get("url") or "")[:2000]
+        jp = None
+        for chunk in str(form.get("ld") or "")[:400_000].split("\u241e"):
+            jp = link.posting_in_json(chunk) if chunk.strip() else None
+            if jp:
+                break
+        if jp:
+            raw = link.from_posting(jp, url)
+            draft = {"title": raw.title, "company": raw.company or "", "location": raw.location or "", "url": url, "description": raw.description}
+            msg = "Offre lue depuis ton navigateur. Vérifie, puis ajoute-la."
+        else:
+            text = str(form.get("text") or "")[:30000]
+            draft = {"title": str(form.get("title") or "")[:200], "url": url, "description": text.strip()}
+            msg = ("Page reçue. Garde seulement le texte de l'annonce dans la description (astuce : sélectionne l'annonce avant "
+                   "de cliquer sur le favori), complète l'entreprise et le lieu, puis ajoute.")
+        return new_offer_page(request, draft, msg)
 
     @app.get("/offres/{oid}", response_class=HTMLResponse)
     def offer_detail(request: Request, oid: int):
@@ -588,14 +672,61 @@ def register(app: FastAPI) -> None:
         last_by_ref: dict[str, SourceRun] = {}
         for r in runs:
             last_by_ref.setdefault(r.source, r)
+        return sources_render(request, cfg, last_by_ref)
+
+    def sources_render(request: Request, cfg: dict, last_by_ref: dict | None = None, found: list | None = None,
+                       searched: list | None = None) -> HTMLResponse:
+        if last_by_ref is None:
+            last_by_ref = {}
+            with db.session() as s:
+                for r in s.exec(select(SourceRun).order_by(col(SourceRun.started_at).desc()).limit(60)).all():
+                    last_by_ref.setdefault(r.source, r)
         secrets = {k: bool(config.secret(k)) for k in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "FT_CLIENT_ID", "FT_CLIENT_SECRET", "GMAIL_ADRESSE", "GMAIL_MOT_DE_PASSE_APPLICATION")}
-        return render(request, "sources.html", cfg=cfg, runs=runs, last=last_by_ref, secrets=secrets, ia=llm.Ollama().status(), ia_cfg=llm.settings())
+        followed = {f"{b['plateforme']}:{b['id']}" for b in cfg.get("pages_carrieres") or []}
+        followed_names = {fold(str(b.get("entreprise") or b["id"])) for b in cfg.get("pages_carrieres") or []}
+        suggestions = [n for n in COMPANY_SUGGESTIONS if fold(n) not in followed_names]
+        return render(request, "sources.html", cfg=cfg, last=last_by_ref, secrets=secrets, ia=llm.Ollama().status(),
+                      ia_cfg=llm.settings(), found=found, searched=searched or [], followed=followed, suggestions=suggestions,
+                      platforms=ats.PLATFORM_LABELS, auto_q=aggregators.auto_queries())
+
+    @app.post("/sources/chercher", response_class=HTMLResponse)
+    def sources_search(request: Request, noms: str = Form(...)):
+        names = [n.strip() for n in re.split(r"[\n,;]", noms) if n.strip()][:25]
+        http = Http(delay=0.3, retries=0)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda n: (n, ats.discover(http, n)), names))
+        found = [{"nom": n, "pages": pages} for n, pages in results]
+        return sources_render(request, sources.configured(), found=found, searched=names)
+
+    @app.post("/sources/suivre")
+    async def sources_follow(request: Request):
+        form = await request.form()
+        picks = form.getlist("page")
+        cfg = sources.configured()
+        boards = cfg.setdefault("pages_carrieres", [])
+        known = {f"{b['plateforme']}:{b['id']}" for b in boards}
+        added = []
+        for pick in picks:
+            platform, _, rest = pick.partition("|")
+            board, _, company = rest.partition("|")
+            if platform in ats.FETCHERS and board and f"{platform}:{board}" not in known:
+                boards.append({"plateforme": platform, "id": board, "entreprise": company or board})
+                known.add(f"{platform}:{board}")
+                added.append(company or board)
+        if not added:
+            return back("/sources", "Rien de nouveau à suivre.", "info")
+        config.write_yaml(config.SOURCES_FILE, cfg, config.header_of(config.SOURCES_FILE))
+        with db.session() as s:
+            db.log(s, "sources ajoutées", ", ".join(added))
+            s.commit()
+        return back("/sources", f"{len(added)} entreprise(s) suivie(s) : {', '.join(added)}. Elles seront interrogées à la prochaine recherche.")
 
     @app.post("/sources/ajouter")
     def sources_add(url: str = Form(...), company: str = Form("")):
         found = ats.detect(url.strip())
         if not found:
-            return back("/sources", "Plateforme non reconnue. Colle l'adresse d'une page carrière Greenhouse, Lever, Ashby, SmartRecruiters ou Workable.", "err")
+            return back("/sources", "Plateforme non reconnue. Colle l'adresse d'une page carrière (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Personio), "
+                        "ou utilise « Trouver par le nom ».", "err")
         platform, board = found
         cfg = sources.configured()
         boards = cfg.setdefault("pages_carrieres", [])

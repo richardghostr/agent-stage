@@ -2,9 +2,10 @@
 
 Un assistant **personnel et local** pour chercher un stage (ou une alternance) et préparer ses candidatures.
 
-- Il **collecte** les offres sur plusieurs sources : pages carrières des entreprises, Adzuna, France Travail, et tes alertes e-mail LinkedIn, Welcome to the Jungle, Indeed ou JobTeaser.
+- Il **collecte** les offres sur plusieurs sources, **en parallèle** : pages carrières des entreprises (7 plateformes), Adzuna, France Travail, et tes alertes e-mail LinkedIn, Welcome to the Jungle, Indeed ou JobTeaser. Il **trouve tout seul** la page carrière d'une entreprise à partir de son nom.
+- Un favori **« Envoyer à l'agent »** ajoute en un clic une offre vue sur n'importe quel site (LinkedIn, Indeed…), sans collecte automatique de ces sites.
 - Il **note chaque offre sur 100** par rapport à ton profil réel, en expliquant chaque point.
-- Il **prépare un dossier sur mesure** : CV adapté, lettre de motivation, e-mail, présentation courte. Tout est vérifié pour que rien ne soit inventé.
+- Il **prépare un dossier sur mesure** : CV adapté, lettre de motivation, e-mail, présentation courte, à l'unité ou **pour tes N meilleures offres d'un coup**. Tout est vérifié pour que rien ne soit inventé.
 - Il **pré-remplit les formulaires de candidature** dans une fenêtre visible et s'arrête avant le bouton d'envoi : c'est toujours toi qui envoies.
 - Il **suit tes candidatures** : statuts, historique, relances, e-mail récapitulatif.
 
@@ -17,7 +18,7 @@ Tout tourne sur ton ordinateur. Tes données, tes clés et ton profil ne quitten
 ## Sommaire
 
 1. [Installation](#1-installation)
-2. [Remplir ton profil](#2-remplir-ton-profil)
+2. [Créer ton profil](#2-créer-ton-profil-inscription)
 3. [Régler tes critères](#3-régler-tes-critères)
 4. [Brancher les sources d'offres](#4-brancher-les-sources-doffres)
 5. [IA locale pour les lettres (facultatif)](#5-ia-locale-pour-les-lettres-facultatif)
@@ -114,9 +115,18 @@ Chaque modification renote automatiquement toutes les offres.
 
 ### 4.1 Pages carrières (sans compte, recommandé)
 
-Beaucoup d'entreprises publient leurs offres sur Greenhouse, Lever, Ashby, SmartRecruiters ou Workable, qui ont des API publiques. Dans la page **Sources**, colle l'adresse d'une offre ou de la page carrière d'une entreprise : la plateforme est détectée toute seule. Clique ensuite sur **Tester**.
+Beaucoup d'entreprises publient leurs offres sur Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee ou Personio, qui ont des API ou des flux publics.
 
-L'agent ne garde que les offres de stage ou d'alternance, avec leur description complète, et repère celles qui sont retirées.
+- **Le plus simple** : page **Sources** > **Suivre des entreprises**. Tape des noms (« Doctolib, Qonto, Back Market »), l'agent essaie les 7 plateformes et te montre celles qui répondent, avec le nombre d'offres et de stages. Coche, puis **Suivre la sélection**. Des idées d'entreprises sont proposées en un clic.
+- Ou colle l'adresse de la page carrière (lien « Ajouter avec l'adresse »).
+
+L'agent ne garde que les offres de stage ou d'alternance, avec leur description complète, et repère celles qui sont retirées. Toutes les sources sont interrogées **en même temps**, avec une pause polie entre deux requêtes vers un même site.
+
+### 4.1 bis Une offre vue ailleurs : lien ou favori
+
+Page **Offres** > **Ajouter une offre** :
+- **Colle le lien** d'une annonce : l'agent lit l'offre (API de la plateforme ou fiche structurée schema.org de la page), la note et l'ajoute.
+- **Favori « Envoyer à l'agent »** : fais glisser le bouton dans ta barre de favoris. Sur LinkedIn, Indeed ou tout autre site, ouvre l'offre et clique sur le favori : la page que *tu* regardes arrive pré-remplie dans l'agent, tu vérifies et tu ajoutes. Ces sites interdisant la collecte automatique, l'agent ne les télécharge jamais lui-même.
 
 ### 4.2 Clés et mots de passe : le fichier `.env`
 
@@ -165,20 +175,24 @@ Rien n'est envoyé sur Internet : le modèle tourne sur ta machine.
 
 ## 6. Utilisation au quotidien
 
-1. **Tableau de bord** : les offres à regarder en premier, les candidatures en cours, les relances. Les recherches tournent toutes les 4 heures (réglable dans **Critères**). Tu peux aussi cliquer sur **Lancer une recherche**.
-2. **Fiche d'une offre** :
+1. **Tableau de bord** : le parcours de tes candidatures (détectées, pertinentes, préparées, envoyées, entretiens), les offres à regarder en premier, les relances. Les recherches tournent toutes les 4 heures (réglable dans **Critères**). Tu peux aussi cliquer sur **Lancer une recherche** (ou touche <kbd>R</kbd>) : la progression de chaque source s'affiche en direct.
+2. **Préparer mes candidatures** (tableau de bord) : choisis combien, l'agent prépare en arrière-plan le dossier des meilleures offres qui n'en ont pas. Tu relis et valides chacun ensuite. Rien n'est envoyé.
+3. **Liste des offres** : filtre instantané en tapant, pastilles de pertinence, <kbd>J</kbd>/<kbd>K</kbd> pour parcourir, <kbd>Entrée</kbd> pour ouvrir, <kbd>?</kbd> pour tous les raccourcis.
+4. **Fiche d'une offre** :
    - le **détail de la note**, critère par critère, avec les technologies demandées présentes ou absentes de ton profil ;
    - le **suivi** : 12 statuts, historique, notes personnelles.
-3. **Préparer la candidature** :
+5. **Préparer la candidature** :
    - CV adapté (PDF, plus une version `.tex` pour Overleaf), lettre en PDF, e-mail et présentation courte ;
    - les **erreurs** (chiffre ou technologie absents de ton profil) bloquent la validation ;
    - les **points d'attention** sont à relire ;
    - corrige directement dans la page, puis clique sur **J'ai relu : valider le dossier**.
-4. **Envoi** :
+6. **Envoi** :
    - **Analyser le formulaire** liste chaque champ et ce que l'agent y mettrait ;
    - **Ouvrir et pré-remplir** ouvre une vraie fenêtre, remplit, joint les fichiers et encadre le bouton d'envoi. **Tu vérifies et tu cliques.** L'offre passe à « Envoyée » quand la plateforme confirme ;
    - pour LinkedIn, Indeed, Welcome to the Jungle, JobTeaser, Workday ou Taleo, une **fiche manuelle** donne les valeurs à copier ;
    - pour une candidature par e-mail, l'agent crée un **brouillon Gmail** avec les pièces jointes.
+
+**Sur téléphone ou en application** : l'interface s'adapte au mobile (barre d'onglets en bas). Dans Chrome ou Edge, menu > **Installer l'application** ouvre l'agent dans sa propre fenêtre, comme un logiciel.
 
 **Commandes utiles** (dans le dossier, environnement activé) :
 
@@ -279,9 +293,10 @@ stagent/
   profile.py       profil : chargement, migration de format, preuves de compétences
   extract.py       contrat, durée, début, niveau, lieu (avec l'extrait justificatif)
   scoring.py       note sur 100, éliminatoires, catégories, explications
-  sources/         ats.py (Greenhouse, Lever, Ashby, SmartRecruiters, Workable), aggregators.py, email_alerts.py
-  pipeline.py      collecte, dédoublonnage, expiration, notation
-  docgen/          CV (HTML vers PDF via Chromium, et LaTeX), lettre, vérification anti-invention
+  sources/         ats.py (7 ATS + découverte par nom), aggregators.py, email_alerts.py, link.py (lien, JSON-LD)
+  pipeline.py      collecte parallèle (réseau en threads, base en série), dédoublonnage, expiration, notation
+  batch.py         préparation en lot en arrière-plan
+  docgen/          CV (HTML vers PDF via un Chromium partagé, et LaTeX), lettre, vérification anti-invention
   apply/           analyse et pré-remplissage des formulaires (Playwright), brouillon Gmail
   llm.py           client Ollama (sortie JSON imposée)
   notify.py, scheduler.py, web/ (FastAPI + Jinja), cli.py
@@ -290,9 +305,11 @@ tests/             tests automatiques, sans appel réseau (formulaires d'exemple
 ```
 
 - Tests : `python -m pytest`. Ils tournent aussi sur GitHub Actions à chaque push.
-- Stack : Python 3.11+, FastAPI, SQLite (SQLModel), APScheduler, httpx, Playwright, Jinja2.
+- Stack : Python 3.11+, FastAPI, SQLite (SQLModel, WAL), APScheduler, httpx, Playwright, Jinja2.
+- Performances : sources interrogées en parallèle (8 à la fois) avec une limite de débit **par site** ; un seul Chromium gardé ouvert pour tous les PDF ; notation incrémentale (seules les offres nouvelles ou modifiées sont renotées).
+- Interface : sans framework, CSP stricte (`script-src 'self'`, aucun style en ligne), progression via `/etat`. Polices Bricolage Grotesque et Instrument Sans (OFL) servies en local.
 - Contributions bienvenues : ouvre une *issue* ou une *pull request*.
 
 ## Licence
 
-Code sous licence MIT (voir `LICENSE`). Les polices du CV ont leurs propres licences : voir `stagent/docgen/fonts/README.md`.
+Code sous licence MIT (voir `LICENSE`). Les polices ont leurs propres licences : `stagent/docgen/fonts/README.md` (CV) et `stagent/web/static/fonts/` (interface, SIL OFL 1.1).
